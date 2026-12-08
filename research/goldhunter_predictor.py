@@ -20,7 +20,7 @@ FEATURES = [
     "ema20_50_gap_aligned", "er5", "er10", "er15", "er30", "er35",
     "fudge_line_gap_aligned", "fudge_slope_aligned", "atr14_pct",
     "range5_pct", "range15_pct", "range30_pct", "ticks5_log",
-    "ticks15_log", "ticks_burst5", "ticks_burst15", "imbalance5", "imbalance15", "spread5", "spread_change5", "spread_relative", "spread_z20", "candle_body_aligned", "close_location_aligned", "wick_rejection_aligned"
+    "ticks15_log", "ticks_burst5", "ticks_burst15", "imbalance5", "imbalance15", "spread5", "spread_change5", "spread_relative", "spread_z20", "candle_body_pct_aligned", "close_location_aligned", "wick_rejection_aligned"
 ]
 
 def wilson_interval(successes: int, total: int, z: float = 1.959963984540054):
