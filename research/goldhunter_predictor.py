@@ -161,7 +161,7 @@ def build_dataset(flow: pd.DataFrame, baskets: pd.DataFrame, minutes: int = 5) -
 
 def walk_forward(ds: pd.DataFrame, embargo_minutes: int = 5):
     months = sorted(ds["month"].unique())
-    metrics, ablations, predictions = [], [], []
+    metrics, permutations, ablations, predictions = [], [], [], []
     groups = {
         "ema_and_fudge": [x for x in FEATURES if x.startswith("ema") or x.startswith("fudge")],
         "price_momentum": [x for x in FEATURES if x.startswith("ret")],
@@ -169,6 +169,15 @@ def walk_forward(ds: pd.DataFrame, embargo_minutes: int = 5):
         "tick_features": [x for x in FEATURES if x.startswith("ticks") or x.startswith("imbalance")],
         "volatility": [x for x in FEATURES if x.startswith("atr") or x.startswith("range")],
         "spread": [x for x in FEATURES if x.startswith("spread")]
+    }
+    ablation_specs = {
+        "all_features": FEATURES,
+        "without_ema_trend": [x for x in FEATURES if x not in groups["ema_and_fudge"]],
+        "without_momentum": [x for x in FEATURES if x not in groups["price_momentum"]],
+        "without_efficiency_ratio": [x for x in FEATURES if x not in groups["efficiency_ratio"]],
+        "without_tick_features": [x for x in FEATURES if x not in groups["tick_features"]],
+        "ema_fudge_only": groups["ema_and_fudge"],
+        "momentum_only": groups["price_momentum"],
     }
     rng = np.random.default_rng(20261208)
     for month in months[1:]:
@@ -202,8 +211,18 @@ def walk_forward(ds: pd.DataFrame, embargo_minutes: int = 5):
             shuffled = test[FEATURES].copy()
             shuffled.loc[:, columns] = shuffled[columns].to_numpy()[rng.permutation(len(shuffled)), :]
             drop = auc - roc_auc_score(test["y"], model.predict_proba(shuffled)[:, 1])
-            ablations.append({"month": month, "group": group, "auc_drop": drop})
-    return pd.DataFrame(metrics), pd.DataFrame(ablations), pd.DataFrame(predictions)
+            permutations.append({"month": month, "group": group, "auc_drop": drop})
+        for name, columns in ablation_specs.items():
+            ablation_model = ExtraTreesClassifier(
+                n_estimators=80, min_samples_leaf=15, max_features=0.8,
+                class_weight="balanced", random_state=42, n_jobs=-1
+            )
+            ablation_model.fit(train[columns], train["y"])
+            ablation_score = ablation_model.predict_proba(test[columns])[:, 1]
+            ablations.append({"month": month, "model": name, "feature_count": len(columns),
+                              "auc": roc_auc_score(test["y"], ablation_score)})
+    return (pd.DataFrame(metrics), pd.DataFrame(permutations),
+            pd.DataFrame(ablations), pd.DataFrame(predictions))
 
 def main():
     parser = argparse.ArgumentParser()
@@ -216,17 +235,22 @@ def main():
     flow = pd.read_csv(args.flow)
     baskets = pd.read_excel(args.baskets, sheet_name="baskets")
     dataset = build_dataset(flow, baskets, args.decision_minutes)
-    metrics, ablations, predictions = walk_forward(dataset, args.embargo_minutes)
+    metrics, permutations, ablations, predictions = walk_forward(dataset, args.embargo_minutes)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     dataset.to_csv(out / "features.csv", index=False)
     metrics.to_csv(out / "walkforward_metrics.csv", index=False)
-    ablations.to_csv(out / "permutation_ablation.csv", index=False)
+    permutations.to_csv(out / "heldout_group_permutation.csv", index=False)
+    ablations.to_csv(out / "feature_ablation.csv", index=False)
     predictions.to_csv(out / "oos_ranking_scores.csv", index=False)
     print(f"Rows after feature warmup: {len(dataset)}")
     print(metrics.to_string(index=False))
+    if not permutations.empty:
+        print("\\nHeld-out group permutation AUC drop:")
+        print(permutations.groupby("group")["auc_drop"].agg(["mean", "median", "count"]).sort_values("mean", ascending=False))
     if not ablations.empty:
-        print(ablations.groupby("group")["auc_drop"].agg(["mean", "median", "count"]).sort_values("mean", ascending=False))
+        print("\\nFeature ablation mean monthly AUC:")
+        print(ablations.groupby("model")["auc"].mean().sort_values(ascending=False))
 
 if __name__ == "__main__":
     main()
