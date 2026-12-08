@@ -1,0 +1,14 @@
+# Local models and trained artifacts
+/models/
+*.joblib
+*.pkl
+
+# Local runtime state and broker exports
+goldhunter_alert_state.json
+open_baskets.json
+live_flow.csv
+
+# Secrets
+.env
+.env.*
+!.env.example
