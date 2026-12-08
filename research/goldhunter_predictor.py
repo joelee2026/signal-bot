@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""
+GoldHunter BLUE/RED predictor research pipeline.
+
+Research-only: no trade execution.
+Features are formed from completed M1 bars at or before the five-minute
+decision point. Month-by-month walk-forward evaluation is used.
+"""
+from __future__ import annotations
+import argparse
+from pathlib import Path
+import numpy as np
+import pandas as pd
+from sklearn.ensemble import ExtraTreesClassifier
+from sklearn.metrics import roc_auc_score, average_precision_score, brier_score_loss, log_loss
+
+FEATURES = [
+    "ret5_aligned", "ret10_aligned", "ret15_aligned", "ret30_aligned",
+    "ema9_slope5_aligned", "ema20_slope5_aligned", "ema50_slope5_aligned",
+    "ema20_50_gap_aligned", "er5", "er10", "er15", "er30",
+    "fudge_line_gap_aligned", "fudge_slope_aligned", "atr14_pct",
+    "range5_pct", "range15_pct", "range30_pct", "ticks5_log",
+    "ticks15_log", "imbalance5", "imbalance15", "spread5", "spread_change5"
+]
+
+def calculate_features(raw: pd.DataFrame) -> pd.DataFrame:
+    f = raw.copy()
+    f["dt"] = pd.to_datetime(f["time"], format="mixed", errors="coerce")
+    f = f.dropna(subset=["dt", "open", "high", "low", "close"])
+    f = f.sort_values("dt").drop_duplicates("dt", keep="last").reset_index(drop=True)
+    c = f["close"].astype(float)
+
+    for n in (5, 10, 15, 30):
+        f[f"ret{n}"] = c.pct_change(n)
+        path = c.diff().abs().rolling(n).sum()
+        f[f"er{n}"] = (c - c.shift(n)).abs() / path.replace(0, np.nan)
+        f[f"range{n}_pct"] = (f["high"].rolling(n).max() - f["low"].rolling(n).min()) / c
+
+    ema = {}
+    for span in (9, 20, 50):
+        ema[span] = c.ewm(span=span, adjust=False).mean()
+        f[f"ema{span}_slope5"] = (ema[span] - ema[span].shift(5)) / c
+    f["ema20_50_gap"] = (ema[20] - ema[50]) / c
+
+    # Fudge-inspired ER-adaptive filter, calculated causally.
+    # ER=abs(net displacement)/sum(abs(one-bar changes)); alpha=ER**2.
+    # TrendPrice follows the source formula Close + (Close - bar midpoint).
+    er = f["er30"].fillna(0).clip(0, 1)
+    alpha = er.pow(2.0).to_numpy()
+    trend_price = (c + (c - (f["high"] + f["low"]) / 2.0)).to_numpy()
+    filt = np.full(len(f), np.nan)
+    state = np.full(len(f), np.nan)
+    slopes = np.zeros(len(f))
+    for i in range(len(f)):
+        if i == 0:
+            state[i] = trend_price[i]
+            filt[i] = state[i]
+            continue
+        a = float(alpha[i])
+        state[i] = state[i - 1] + a * (trend_price[i] - state[i - 1])
+        slopes[i] = state[i - 1] - state[i - 2] if i >= 2 else 0.0
+        smoothed = slopes[max(0, i - 2):i + 1].mean()
+        gain = -0.125 + 1.125 / (1.0 + a / 0.125)
+        filt[i] = state[i] + gain * smoothed
+    f["fudge_line_gap"] = (filt - c.to_numpy()) / c.to_numpy()
+    f["fudge_slope"] = pd.Series(filt).diff(5).to_numpy() / c.to_numpy()
+
+    prev = c.shift(1)
+    true_range = pd.concat([
+        f["high"] - f["low"], (f["high"] - prev).abs(), (f["low"] - prev).abs()
+    ], axis=1).max(axis=1)
+    f["atr14_pct"] = true_range.rolling(14).mean() / c
+    f["ticks5_log"] = np.log1p(f["ticks"].rolling(5).sum())
+    f["ticks15_log"] = np.log1p(f["ticks"].rolling(15).sum())
+    denom = (f["upticks"] + f["downticks"]).replace(0, np.nan)
+    imbalance = (f["upticks"] - f["downticks"]) / denom
+    f["imbalance5"] = imbalance.rolling(5).mean()
+    f["imbalance15"] = imbalance.rolling(15).mean()
+    f["spread5"] = f["avg_spread"].rolling(5).mean()
+    f["spread_change5"] = f["spread5"] - f["avg_spread"].rolling(30).mean()
+    return f
+
+def build_dataset(flow: pd.DataFrame, baskets: pd.DataFrame, minutes: int = 5) -> pd.DataFrame:
+    f = calculate_features(flow)
+    b = baskets.copy()
+    b["open_dt"] = pd.to_datetime(b["L1_open_time"], errors="coerce")
+    b = b.dropna(subset=["open_dt"])
+    b["y"] = (b["basket_outcome"].astype(str) == "MASTER_WIN").astype(int)
+    times = f["dt"].to_numpy()
+    rows = []
+    for r in b.itertuples(index=False):
+        target = np.datetime64(r.open_dt + pd.Timedelta(minutes=minutes))
+        j = np.searchsorted(times, target, side="right") - 1
+        if j < 0 or j >= len(f):
+            continue
+        candle = f.iloc[j]
+        if candle["dt"] > r.open_dt + pd.Timedelta(minutes=minutes):
+            continue
+        direction = 1 if str(r.direction).lower() == "buy" else -1
+        row = {
+            "open_dt": r.open_dt, "month": r.open_dt.strftime("%Y-%m"),
+            "basket_id": getattr(r, "basket_id", None), "feature_dt": candle["dt"],
+            "y": int(r.y)
+        }
+        directional = [
+            "ret5", "ret10", "ret15", "ret30", "ema9_slope5",
+            "ema20_slope5", "ema50_slope5", "ema20_50_gap",
+            "fudge_line_gap", "fudge_slope"
+        ]
+        for name in directional:
+            value = candle[name]
+            row[name + "_aligned"] = float(value) * direction
+        for name in [
+            "er5", "er10", "er15", "er30", "atr14_pct",
+            "range5_pct", "range15_pct", "range30_pct", "ticks5_log",
+            "ticks15_log", "imbalance5", "imbalance15", "spread5", "spread_change5"
+        ]:
+            row[name] = float(candle[name])
+        rows.append(row)
+    ds = pd.DataFrame(rows).replace([np.inf, -np.inf], np.nan)
+    return ds.dropna(subset=FEATURES + ["y"]).sort_values("open_dt").reset_index(drop=True)
+
+def walk_forward(ds: pd.DataFrame, embargo_minutes: int = 5):
+    months = sorted(ds["month"].unique())
+    metrics, ablations, predictions = [], [], []
+    groups = {
+        "ema_and_fudge": [x for x in FEATURES if x.startswith("ema") or x.startswith("fudge")],
+        "price_momentum": [x for x in FEATURES if x.startswith("ret")],
+        "efficiency_ratio": [x for x in FEATURES if x.startswith("er")],
+        "tick_features": [x for x in FEATURES if x.startswith("ticks") or x.startswith("imbalance")],
+        "volatility": [x for x in FEATURES if x.startswith("atr") or x.startswith("range")],
+        "spread": [x for x in FEATURES if x.startswith("spread")]
+    }
+    rng = np.random.default_rng(20261208)
+    for month in months[1:]:
+        test = ds[ds["month"] == month].copy()
+        boundary = test["open_dt"].min() - pd.Timedelta(minutes=embargo_minutes)
+        train = ds[ds["open_dt"] < boundary].copy()
+        if len(train) < 100 or test["y"].nunique() < 2:
+            continue
+        model = ExtraTreesClassifier(
+            n_estimators=500, min_samples_leaf=15, max_features=0.8,
+            class_weight="balanced", random_state=42, n_jobs=-1
+        )
+        model.fit(train[FEATURES], train["y"])
+        p = model.predict_proba(test[FEATURES])[:, 1]
+        auc = roc_auc_score(test["y"], p)
+        threshold = np.quantile(p, 0.90)
+        selected = test.loc[p >= threshold, "y"]
+        metrics.append({
+            "month": month, "n": len(test), "baseline_BLUE": test["y"].mean(),
+            "auc": auc, "top10_n": len(selected), "top10_BLUE": selected.mean(),
+            "average_precision": average_precision_score(test["y"], p),
+            "brier": brier_score_loss(test["y"], p), "log_loss": log_loss(test["y"], p)
+        })
+        for idx, prob, actual in zip(test.index, p, test["y"]):
+            predictions.append({"month": month, "source_index": int(idx),
+                                "p_BLUE": float(prob), "actual_BLUE": int(actual)})
+        for group, columns in groups.items():
+            shuffled = test[FEATURES].copy()
+            shuffled.loc[:, columns] = shuffled[columns].to_numpy()[rng.permutation(len(shuffled)), :]
+            drop = auc - roc_auc_score(test["y"], model.predict_proba(shuffled)[:, 1])
+            ablations.append({"month": month, "group": group, "auc_drop": drop})
+    return pd.DataFrame(metrics), pd.DataFrame(ablations), pd.DataFrame(predictions)
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--flow", required=True)
+    parser.add_argument("--baskets", required=True)
+    parser.add_argument("--out", default="goldhunter_results")
+    parser.add_argument("--decision-minutes", type=int, default=5)
+    parser.add_argument("--embargo-minutes", type=int, default=5)
+    args = parser.parse_args()
+    flow = pd.read_csv(args.flow)
+    baskets = pd.read_excel(args.baskets, sheet_name="baskets")
+    dataset = build_dataset(flow, baskets, args.decision_minutes)
+    metrics, ablations, predictions = walk_forward(dataset, args.embargo_minutes)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    dataset.to_csv(out / "features.csv", index=False)
+    metrics.to_csv(out / "walkforward_metrics.csv", index=False)
+    ablations.to_csv(out / "permutation_ablation.csv", index=False)
+    predictions.to_csv(out / "oos_predictions.csv", index=False)
+    print(f"Rows after feature warmup: {len(dataset)}")
+    print(metrics.to_string(index=False))
+    if not ablations.empty:
+        print(ablations.groupby("group")["auc_drop"].agg(["mean", "median", "count"]).sort_values("mean", ascending=False))
+
+if __name__ == "__main__":
+    main()
