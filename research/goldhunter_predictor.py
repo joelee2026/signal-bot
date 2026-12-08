@@ -20,7 +20,7 @@ FEATURES = [
     "ema20_50_gap_aligned", "er5", "er10", "er15", "er30", "er35",
     "fudge_line_gap_aligned", "fudge_slope_aligned", "atr14_pct",
     "range5_pct", "range15_pct", "range30_pct", "ticks5_log",
-    "ticks15_log", "imbalance5", "imbalance15", "spread5", "spread_change5"
+    "ticks15_log", "ticks_burst5", "ticks_burst15", "imbalance5", "imbalance15", "spread5", "spread_change5", "spread_relative", "spread_z20", "candle_body_aligned", "close_location_aligned", "wick_rejection_aligned"
 ]
 
 def wilson_interval(successes: int, total: int, z: float = 1.959963984540054):
@@ -80,14 +80,30 @@ def calculate_features(raw: pd.DataFrame) -> pd.DataFrame:
         f["high"] - f["low"], (f["high"] - prev).abs(), (f["low"] - prev).abs()
     ], axis=1).max(axis=1)
     f["atr14_pct"] = true_range.rolling(14).mean() / c
-    f["ticks5_log"] = np.log1p(f["ticks"].rolling(5).sum())
-    f["ticks15_log"] = np.log1p(f["ticks"].rolling(15).sum())
+    candle_range = (f["high"] - f["low"]).replace(0, np.nan)
+    body = f["close"] - f["open"]
+    upper_wick = f["high"] - f[["open", "close"]].max(axis=1)
+    lower_wick = f[["open", "close"]].min(axis=1) - f["low"]
+    f["candle_body_pct"] = body / c
+    f["close_location"] = ((f["close"] - f["low"]) / candle_range) * 2 - 1
+    f["wick_rejection"] = (lower_wick - upper_wick) / candle_range
+    ticks = pd.to_numeric(f["ticks"], errors="coerce").clip(lower=0)
+    f["ticks5_log"] = np.log1p(ticks.rolling(5).sum())
+    f["ticks15_log"] = np.log1p(ticks.rolling(15).sum())
+    baseline_ticks = ticks.rolling(30, min_periods=15).mean()
+    f["ticks_burst5"] = ticks.rolling(5).mean() / baseline_ticks.replace(0, np.nan)
+    f["ticks_burst15"] = ticks.rolling(15).mean() / baseline_ticks.replace(0, np.nan)
     denom = (f["upticks"] + f["downticks"]).replace(0, np.nan)
     imbalance = (f["upticks"] - f["downticks"]) / denom
     f["imbalance5"] = imbalance.rolling(5).mean()
     f["imbalance15"] = imbalance.rolling(15).mean()
-    f["spread5"] = f["avg_spread"].rolling(5).mean()
-    f["spread_change5"] = f["spread5"] - f["avg_spread"].rolling(30).mean()
+    spread = pd.to_numeric(f["avg_spread"], errors="coerce")
+    f["spread5"] = spread.rolling(5).mean()
+    spread_mean20 = spread.rolling(20, min_periods=10).mean()
+    spread_std20 = spread.rolling(20, min_periods=10).std().replace(0, np.nan)
+    f["spread_change5"] = f["spread5"] - spread.rolling(30).mean()
+    f["spread_relative"] = f["spread5"] / spread_mean20.replace(0, np.nan)
+    f["spread_z20"] = (f["spread5"] - spread_mean20) / spread_std20
     return f
 
 def build_dataset(flow: pd.DataFrame, baskets: pd.DataFrame, minutes: int = 5, event_time_column: str = "L1_open_time") -> pd.DataFrame:
@@ -148,7 +164,7 @@ def build_dataset(flow: pd.DataFrame, baskets: pd.DataFrame, minutes: int = 5, e
         directional = [
             "ret5", "ret10", "ret15", "ret30", "ema9_slope5",
             "ema20_slope5", "ema50_slope5", "ema20_50_gap",
-            "fudge_line_gap", "fudge_slope"
+            "fudge_line_gap", "fudge_slope", "candle_body_pct", "close_location", "wick_rejection"
         ]
         for name in directional:
             value = candle[name]
@@ -156,7 +172,7 @@ def build_dataset(flow: pd.DataFrame, baskets: pd.DataFrame, minutes: int = 5, e
         for name in [
             "er5", "er10", "er15", "er30", "er35", "atr14_pct",
             "range5_pct", "range15_pct", "range30_pct", "ticks5_log",
-            "ticks15_log", "imbalance5", "imbalance15", "spread5", "spread_change5"
+            "ticks15_log", "ticks_burst5", "ticks_burst15", "imbalance5", "imbalance15", "spread5", "spread_change5", "spread_relative", "spread_z20"
         ]:
             row[name] = float(candle[name])
         rows.append(row)
