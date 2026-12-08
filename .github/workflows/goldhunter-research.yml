@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - research/goldhunter-blue-red-predictor
+      - first-grid-predictor
     paths:
       - "research/**"
       - ".github/workflows/goldhunter-research.yml"
