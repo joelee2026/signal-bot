@@ -85,6 +85,11 @@ class GoldHunterPredictorTests(unittest.TestCase):
         self.assertEqual(dataset.iloc[0]["feature_dt"], pd.Timestamp("2026-06-01 11:54:00"))
         self.assertEqual(dataset.iloc[0]["event_time_column"], "first_grid_time")
 
+    def test_candle_tick_and_spread_proxy_features_exist(self):
+        features = calculate_features(self.synthetic_flow())
+        for column in ["candle_body_pct", "close_location", "wick_rejection", "ticks_burst5", "spread_relative"]:
+            self.assertIn(column, features.columns)
+        self.assertTrue(features["close_location"].dropna().between(-1, 1).all())
 
 if __name__ == "__main__":
     unittest.main()
