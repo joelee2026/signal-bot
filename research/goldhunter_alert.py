@@ -99,7 +99,7 @@ def make_snapshot(flow, basket, decision_minutes=5, max_lateness_minutes=2, now=
 
 
 def alert_key(basket_id, decision):
-    raw = f"{basket_id}|{decision.isoformat()}|minute5".encode()
+    raw = f"{basket_id}|{decision.isoformat()}|checkpoint".encode()
     return hashlib.sha256(raw).hexdigest()
 
 
@@ -191,8 +191,8 @@ def main():
     p.add_argument("--once", action="store_true")
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args()
-    if args.decision_minutes < 1 or args.poll_seconds < 1 or args.max_lateness_minutes < 0 or args.max_flow_lag_seconds < 1:
-        raise SystemExit("decision-minutes and poll-seconds must be positive; max-lateness must be non-negative.")
+    if args.decision_minutes < 0 or args.poll_seconds < 1 or args.max_lateness_minutes < 0 or args.max_flow_lag_seconds < 1:
+        raise SystemExit("decision-minutes must be non-negative; poll-seconds and max-flow-lag must be positive; max-lateness must be non-negative.")
     print("GoldHunter research alert running; no orders will be placed.")
     while True:
         try:
