@@ -90,11 +90,14 @@ def calculate_features(raw: pd.DataFrame) -> pd.DataFrame:
     f["spread_change5"] = f["spread5"] - f["avg_spread"].rolling(30).mean()
     return f
 
-def build_dataset(flow: pd.DataFrame, baskets: pd.DataFrame, minutes: int = 5) -> pd.DataFrame:
+def build_dataset(flow: pd.DataFrame, baskets: pd.DataFrame, minutes: int = 5, event_time_column: str = "L1_open_time") -> pd.DataFrame:
     f = calculate_features(flow)
     b = baskets.copy()
     b["open_dt"] = pd.to_datetime(b["L1_open_time"], errors="coerce")
-    b = b.dropna(subset=["open_dt"])
+    if event_time_column not in b.columns:
+        raise ValueError(f"Missing event-time column: {event_time_column}")
+    b["event_dt"] = pd.to_datetime(b[event_time_column], errors="coerce")
+    b = b.dropna(subset=["open_dt", "event_dt"])
     if b["basket_outcome"].isna().any():
         raise ValueError("Missing basket_outcome labels; cannot train on incomplete labels.")
     if b["direction"].isna().any():
@@ -119,7 +122,7 @@ def build_dataset(flow: pd.DataFrame, baskets: pd.DataFrame, minutes: int = 5) -
     times = f["dt"].to_numpy()
     rows = []
     for r in b.itertuples(index=False):
-        target = pd.Timestamp(r.open_dt + pd.Timedelta(minutes=minutes))
+        target = pd.Timestamp(r.event_dt + pd.Timedelta(minutes=minutes))
         # A prediction at minute five is meaningful only while the basket
         # remains open. This is sample eligibility, never a model feature.
         if r.close_dt <= target:
@@ -136,8 +139,9 @@ def build_dataset(flow: pd.DataFrame, baskets: pd.DataFrame, minutes: int = 5) -
             continue
         direction = 1 if str(r.direction).lower() == "buy" else -1
         row = {
-            "open_dt": r.open_dt, "close_dt": r.close_dt,
-            "month": r.open_dt.strftime("%Y-%m"),
+            "open_dt": r.event_dt, "basket_open_dt": r.open_dt,
+            "close_dt": r.close_dt, "event_time_column": event_time_column,
+            "month": r.event_dt.strftime("%Y-%m"),
             "basket_id": getattr(r, "basket_id", None), "feature_dt": candle["dt"],
             "decision_dt": target, "y": int(r.y)
         }
@@ -230,11 +234,14 @@ def main():
     parser.add_argument("--baskets", required=True)
     parser.add_argument("--out", default="goldhunter_results")
     parser.add_argument("--decision-minutes", type=int, default=5)
+    parser.add_argument("--event-time-column", default="L1_open_time", help="Prediction event timestamp column, e.g. first_grid_time")
     parser.add_argument("--embargo-minutes", type=int, default=5)
     args = parser.parse_args()
+    if args.decision_minutes < 0:
+        raise SystemExit("--decision-minutes must be zero or greater.")
     flow = pd.read_csv(args.flow)
     baskets = pd.read_excel(args.baskets, sheet_name="baskets")
-    dataset = build_dataset(flow, baskets, args.decision_minutes)
+    dataset = build_dataset(flow, baskets, args.decision_minutes, args.event_time_column)
     metrics, permutations, ablations, predictions = walk_forward(dataset, args.embargo_minutes)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
