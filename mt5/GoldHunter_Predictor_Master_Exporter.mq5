@@ -109,7 +109,7 @@ void PublishSnapshot()
       return;
    }
 
-   FileWrite(h, "SNAPSHOT", (string)((long)TimeCurrent()), (string)ArraySize(rows));
+   // Export both broker server time and this terminal machine time.\n   // The Python adapter uses their delta to align timestamps with the VPS clock.\n   FileWrite(h, "SNAPSHOT", (string)((long)TimeCurrent()), (string)ArraySize(rows), (string)((long)TimeLocal()));
    for(int i = 0; i < ArraySize(rows); i++)
    {
       FileWrite(h,
