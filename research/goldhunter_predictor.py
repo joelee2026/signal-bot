@@ -187,7 +187,7 @@ def walk_forward(ds: pd.DataFrame, embargo_minutes: int = 5):
         "candle_structure": [x for x in FEATURES if x.startswith("candle_") or x.startswith("close_location") or x.startswith("wick_")],
         "price_momentum": [x for x in FEATURES if x.startswith("ret")],
         "efficiency_ratio": [x for x in FEATURES if x.startswith("er")],
-        "tick_activity_and_imbalance": [x for x in FEATURES if x.startswith("ticks") or x.startswith("imbalance")],
+        "tick_features": [x for x in FEATURES if x.startswith("ticks") or x.startswith("imbalance")],
         "spread_liquidity_proxies": [x for x in FEATURES if x.startswith("spread")],
         "volatility": [x for x in FEATURES if x.startswith("atr") or x.startswith("range")],
         "spread": [x for x in FEATURES if x.startswith("spread")]
@@ -197,6 +197,7 @@ def walk_forward(ds: pd.DataFrame, embargo_minutes: int = 5):
         "without_ema_trend": [x for x in FEATURES if x not in groups["ema_and_fudge"]],
         "without_momentum": [x for x in FEATURES if x not in groups["price_momentum"]],
         "without_efficiency_ratio": [x for x in FEATURES if x not in groups["efficiency_ratio"]],
+        "without_candle_structure": [x for x in FEATURES if x not in groups["candle_structure"]],
         "without_tick_features": [x for x in FEATURES if x not in groups["tick_features"]],
         "ema_fudge_only": groups["ema_and_fudge"],
         "momentum_only": groups["price_momentum"],
