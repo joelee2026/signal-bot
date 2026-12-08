@@ -187,6 +187,33 @@ def load_checked_model(model_path, metadata_path, decision_minutes, event_time_c
     return joblib.load(model_path)
 
 
+
+def write_mt5_signal_file(path, basket, decision, score, classification,
+                           red_threshold, blue_threshold, checkpoint, model_name):
+    """Atomically publish the latest signal for the MT5 bridge in MQL5/Files."""
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    signal_id = alert_key(basket["basket_id"], decision)
+    fields = {
+        "id": signal_id,
+        "symbol": basket.get("symbol", "XAUUSD"),
+        "basket_id": basket["basket_id"],
+        "direction": str(basket["direction"]).upper(),
+        "checkpoint": str(int(checkpoint)),
+        "signal": classification,
+        "blue_score": f"{score:.8f}",
+        "red_threshold": f"{red_threshold:.8f}",
+        "blue_threshold": f"{blue_threshold:.8f}",
+        "decision_time": decision.strftime("%Y-%m-%d %H:%M:%S"),
+        "model": model_name,
+        "status": "EXPERIMENTAL_RESEARCH_ONLY",
+    }
+    payload = "\\n".join(f"{key}={value}" for key, value in fields.items()) + "\\n"
+    tmp = p.with_suffix(p.suffix + ".tmp")
+    tmp.write_text(payload, encoding="ascii")
+    tmp.replace(p)
+
+
 def run_once(args):
     flow = pd.read_csv(args.flow)
     features = calculate_features(flow)  # compute once per poll, not once per basket
@@ -242,6 +269,8 @@ def main():
                    help="Frozen RED cutoff selected on training data only.")
     p.add_argument("--alert-skips", action="store_true",
                    help="Also send Telegram messages for scores in the SKIP band.")
+    p.add_argument("--mt5-signal-file",
+                   help="Optional local path to the MT5 Common\\Files or terminal MQL5/Files signal bridge file.")
     p.add_argument("--poll-seconds", type=int, default=15)
     p.add_argument("--max-lateness-minutes", type=int, default=2,
                    help="Reject a decision if M1 data has advanced this far beyond its five-minute checkpoint")
