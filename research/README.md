@@ -122,6 +122,30 @@ No model achieved at least 90% precision on at least 15 development out-of-fold 
 
 The full experiment is in [ITERATION_LOOP_1_REPORT.md](ITERATION_LOOP_1_REPORT.md). The reusable loop is [iterative_model_loop.py](iterative_model_loop.py).
 
+## Early-warning forecast ladder (multi-checkpoint)
+
+The current model evaluates a basket at one fixed checkpoint. To forecast earlier, train a separate model at each checkpoint so that minute-1 predictions are not confused with minute-5 predictions. Each model forecasts the eventual master basket outcome (`MASTER_WIN` vs `MASTER_LOSS`), conditional on the basket still being open.
+
+Recommended first experiment: L1 + 0, 1, 2, 3, 5 and 10 minutes. The zero-minute model uses only the last fully completed M1 candle available at L1 open; it never uses a forming candle. Baskets already closed before a checkpoint are excluded.
+
+PowerShell example from `research/`:
+
+```powershell
+$checkpoints = 0,1,2,3,5,10
+foreach ($m in $checkpoints) {
+  py goldhunter_predictor.py --flow C:\GoldHunter\FBS_XAUUSD_M1_flow.csv --baskets C:\GoldHunter\MASTER_HISTORY_MAY_NOV_2026.xlsx --decision-minutes $m --out "results_m$m"
+  py train_alert_model.py --dataset "results_m$m\features.csv" --model-out "models\goldhunter_m$m.joblib" --metadata-out "models\goldhunter_m$m.metadata.json"
+}
+```
+
+Run one live alert process per checkpoint, each with its matching model and a separate sent-state file. Example for the one-minute forecast:
+
+```powershell
+py goldhunter_alert.py --flow C:\GoldHunter\live_flow.csv --open-baskets C:\GoldHunter\open_baskets.json --model models\goldhunter_m1.joblib --decision-minutes 1 --sent-state state_m1.json --dry-run
+```
+
+Repeat for the other checkpoints, changing both model and `--decision-minutes`. A model/checkpoint mismatch is invalid. The live runner accepts a zero-minute checkpoint. This produces a sequence of forecasts as the basket develops; it does not predict an exact future price path or guarantee a reversal. Validate each checkpoint separately on new forward paper data before any EA action.
+
 ## Five-minute Telegram research alert
 
 This is a **local research alert runner**, not a GitHub Actions bot. GitHub Actions validates the code; it cannot read a private MT5 terminal or local market files. Run the alert process on the Windows VPS/PC where the MT5 exports are written.
