@@ -33,7 +33,7 @@ class MasterExportAdapterTests(unittest.TestCase):
             "SNAPSHOT;1796751885;1;1796751885\n"
             "2200904499;9002;XAUUSD;1;0.02000000;3780.79000000;1982;1796751786;grid_2200903951;1;2200903951;2200903951\n"
         )
-        with self.assertRaisesRegex(ValueError, "parent 2200903951"):
+        with self.assertRaisesRegex(ValueError, "missing/non-root root 2200903951"):
             parse_snapshot(path)
 
     def test_rejects_snapshot_count_mismatch(self):
