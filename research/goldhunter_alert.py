@@ -208,7 +208,7 @@ def write_mt5_signal_file(path, basket, decision, score, classification,
         "model": model_name,
         "status": "EXPERIMENTAL_RESEARCH_ONLY",
     }
-    payload = "\\n".join(f"{key}={value}" for key, value in fields.items()) + "\\n"
+    payload = "\n".join(f"{key}={value}" for key, value in fields.items()) + "\n"
     tmp = p.with_suffix(p.suffix + ".tmp")
     tmp.write_text(payload, encoding="ascii")
     tmp.replace(p)
