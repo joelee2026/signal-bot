@@ -9,6 +9,7 @@ import pandas as pd
 from goldhunter_alert import (
     make_snapshot, alert_key, format_alert, read_baskets
 )
+from goldhunter_predictor import FEATURES
 
 
 class GoldHunterAlertTests(unittest.TestCase):
@@ -82,7 +83,8 @@ class GoldHunterAlertTests(unittest.TestCase):
         )
         self.assertIsNone(reason)
         self.assertEqual(decision, pd.Timestamp("2026-12-08 10:00"))
-        self.assertEqual(x.shape, (1, 25))
+        self.assertEqual(x.shape, (1, len(FEATURES)))
+        self.assertEqual(list(x.columns), FEATURES)
 
 
 if __name__ == "__main__":
