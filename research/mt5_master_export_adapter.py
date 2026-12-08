@@ -17,9 +17,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-def broker_wall_time(value: str) -> str:
-    """Decode an MT5 datetime integer as a timezone-naive broker wall clock."""
-    stamp = int(value)
+def broker_wall_time(value: str, local_minus_server_seconds: int = 0) -> str:
+    """Align an MT5 server datetime to the terminal host's local clock."""
+    stamp = int(value) + int(local_minus_server_seconds)
     if stamp <= 0:
         raise ValueError(f"Invalid MT5 timestamp: {value!r}")
     return datetime.fromtimestamp(stamp, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
@@ -31,10 +31,11 @@ def parse_snapshot(path: str | Path, expected_symbol: str = "XAUUSD",
     if not lines:
         raise ValueError("Exporter CSV is empty.")
     header = lines[0].split(";")
-    if len(header) != 3 or header[0] != "SNAPSHOT":
-        raise ValueError("Invalid snapshot header; expected SNAPSHOT;<time>;<count>.")
-    generated_at = broker_wall_time(header[1])
-    expected_count = int(header[2])
+    if len(header) != 4 or header[0] != "SNAPSHOT":
+        raise ValueError("Invalid snapshot header; expected SNAPSHOT;<server_time>;<count>;<local_time>.")
+    server_time, expected_count, local_time = int(header[1]), int(header[2]), int(header[3])
+    local_minus_server = local_time - server_time
+    generated_at = broker_wall_time(server_time, local_minus_server)
     rows: dict[int, dict] = {}
 
     for line_number, line in enumerate(lines[1:], start=2):
