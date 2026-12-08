@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Five-minute GoldHunter Telegram research alert runner; no trade execution."""
+from __future__ import annotations
+import argparse, hashlib, json, os, time
+from pathlib import Path
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
+import numpy as np
+import joblib
+import pandas as pd
+from goldhunter_predictor import FEATURES, calculate_features
+
+DIRECTIONAL = [
+    "ret5", "ret10", "ret15", "ret30", "ema9_slope5", "ema20_slope5",
+    "ema50_slope5", "ema20_50_gap", "fudge_line_gap", "fudge_slope",
+]
+NON_DIRECTIONAL = [
+    "er5", "er10", "er15", "er30", "er35", "atr14_pct", "range5_pct",
+    "range15_pct", "range30_pct", "ticks5_log", "ticks15_log",
+    "imbalance5", "imbalance15", "spread5", "spread_change5",
+]
+
+
+def read_baskets(path):
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    rows = raw.get("baskets", []) if isinstance(raw, dict) else raw
+    if not isinstance(rows, list):
+        raise ValueError("Open-baskets file must be a JSON list or {baskets: [...]}.")
+    return rows
+
+
+def make_snapshot(flow, basket, decision_minutes=5):
+    required = {"basket_id", "direction", "L1_open_time", "is_open"}
+    missing = required.difference(basket)
+    if missing:
+        raise ValueError(f"Basket fields missing: {sorted(missing)}")
+    if basket["is_open"] is not True:
+        return None, None, "basket_not_open"
+    direction = str(basket["direction"]).strip().lower()
+    if direction not in ("buy", "sell"):
+        raise ValueError("Basket direction must be buy or sell.")
+    entry = pd.Timestamp(basket["L1_open_time"])
+    if entry.tzinfo is not None:
+        raise ValueError("Use timezone-naive timestamps in the same broker timezone for the basket JSON and M1 CSV.")
+    decision = entry + pd.Timedelta(minutes=decision_minutes)
+    f = calculate_features(flow)
+    times = f["dt"].to_numpy()
+    # M1 timestamps denote candle OPEN; at entry+5m, entry+4m is the
+    # last candle that has fully closed.
+    cutoff = decision - pd.Timedelta(minutes=1)
+    j = np.searchsorted(times, np.datetime64(cutoff), side="right") - 1
+    if j < 0:
+        return None, decision, "insufficient_history"
+    candle = f.iloc[j]
+    if candle["dt"] > cutoff:
+        return None, decision, "unfinished_bar"
+    if f.iloc[-1]["dt"] + pd.Timedelta(minutes=1) < decision:
+        return None, decision, "decision_time_not_reached"
+    age = decision - (candle["dt"] + pd.Timedelta(minutes=1))
+    if age < pd.Timedelta(0) or age > pd.Timedelta(minutes=2):
+        return None, decision, "stale_or_missing_m1_data"
+    sign = 1 if direction == "buy" else -1
+    row = {}
+    for name in DIRECTIONAL:
+        row[name + "_aligned"] = float(candle[name]) * sign
+    for name in NON_DIRECTIONAL:
+        row[name] = float(candle[name])
+    x = pd.DataFrame([row], columns=FEATURES)
+    if x.isna().any(axis=None):
+        return None, decision, "feature_warmup_or_missing_value"
+    return x, decision, None
+
+
+def alert_key(basket_id, decision):
+    raw = f"{basket_id}|{decision.isoformat()}|minute5".encode()
+    return hashlib.sha256(raw).hexdigest()
+
+
+def format_alert(basket, decision, blue_score):
+    label = "BLUE WATCH" if blue_score >= 0.5 else "RED WATCH"
+    return (
+        f"GoldHunter {label}\nBasket: {basket['basket_id']}\n"
+        f"Master direction: {str(basket['direction']).upper()}\n"
+        f"Decision time: {decision:%Y-%m-%d %H:%M:%S}\n"
+        f"Raw BLUE ranking score: {blue_score:.4f}\n"
+        f"Model classification: {'BLUE' if blue_score >= 0.5 else 'RED'}\n\n"
+        "Research alert only. Score is not calibrated, is not a 90% signal, "
+        "and does not place or recommend an order."
+    )
+
+
+def send_telegram(message, token, chat_id):
+    if not token or not chat_id:
+        raise RuntimeError("Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in the local environment.")
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    body = json.dumps({"chat_id": chat_id, "text": message, "disable_web_page_preview": True}).encode()
+    req = Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urlopen(req, timeout=15) as response:
+            result = json.loads(response.read().decode())
+    except (HTTPError, URLError, TimeoutError) as exc:
+        raise RuntimeError(f"Telegram request failed: {exc}") from exc
+    if not result.get("ok"):
+        raise RuntimeError(result.get("description", "Telegram rejected the alert."))
+
+
+def load_state(path):
+    p = Path(path)
+    return set(json.loads(p.read_text()).get("sent", [])) if p.exists() else set()
+
+
+def save_state(path, sent):
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(p.suffix + ".tmp")
+    tmp.write_text(json.dumps({"sent": sorted(sent)}, indent=2))
+    tmp.replace(p)
+
+
+def run_once(args):
+    flow = pd.read_csv(args.flow)
+    baskets = read_baskets(args.open_baskets)
+    model = joblib.load(args.model)
+    sent, new_count = load_state(args.sent_state), 0
+    for basket in baskets:
+        snapshot, decision, reason = make_snapshot(flow, basket, args.decision_minutes)
+        if reason:
+            print(f"[SKIP] {basket.get('basket_id', '?')}: {reason}")
+            continue
+        key = alert_key(basket["basket_id"], decision)
+        if key in sent:
+            continue
+        score = float(model.predict_proba(snapshot[FEATURES])[:, 1][0])
+        message = format_alert(basket, decision, score)
+        print(message, "\n" + "-" * 40)
+        if not args.dry_run:
+            send_telegram(message, os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("TELEGRAM_CHAT_ID"))
+        sent.add(key)
+        new_count += 1
+    if new_count:
+        save_state(args.sent_state, sent)
+    return new_count
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--flow", required=True, help="Live append-only M1 flow CSV")
+    p.add_argument("--open-baskets", required=True, help="Current open baskets JSON export")
+    p.add_argument("--model", required=True, help="Local model from train_alert_model.py")
+    p.add_argument("--sent-state", default="goldhunter_alert_state.json")
+    p.add_argument("--decision-minutes", type=int, default=5)
+    p.add_argument("--poll-seconds", type=int, default=15)
+    p.add_argument("--once", action="store_true")
+    p.add_argument("--dry-run", action="store_true")
+    args = p.parse_args()
+    if args.decision_minutes < 1 or args.poll_seconds < 1:
+        raise SystemExit("decision-minutes and poll-seconds must be positive.")
+    print("GoldHunter research alert running; no orders will be placed.")
+    while True:
+        try:
+            count = run_once(args)
+            if count:
+                print(f"[ALERT] {count} new basket(s)")
+        except FileNotFoundError as exc:
+            print(f"[WAIT] input not found: {exc}")
+        except (ValueError, json.JSONDecodeError, pd.errors.ParserError, RuntimeError) as exc:
+            print(f"[ERROR] {exc}")
+        if args.once:
+            break
+        time.sleep(args.poll_seconds)
+
+
+if __name__ == "__main__":
+    main()
