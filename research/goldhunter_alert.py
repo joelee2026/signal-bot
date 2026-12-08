@@ -21,11 +21,19 @@ NON_DIRECTIONAL = [
 ]
 
 
-def read_baskets(path):
+def read_baskets(path, max_snapshot_age_seconds=90):
     raw = json.loads(Path(path).read_text(encoding="utf-8"))
-    rows = raw.get("baskets", []) if isinstance(raw, dict) else raw
+    if not isinstance(raw, dict) or "generated_at" not in raw or "baskets" not in raw:
+        raise ValueError("Open-baskets JSON must contain generated_at and baskets.")
+    generated = pd.Timestamp(raw["generated_at"])
+    if generated.tzinfo is not None:
+        raise ValueError("generated_at must use the same timezone-naive broker clock as the M1 CSV.")
+    age_seconds = (pd.Timestamp.now() - generated).total_seconds()
+    if age_seconds < -5 or age_seconds > max_snapshot_age_seconds:
+        raise ValueError(f"Open-baskets snapshot is stale or future-dated ({age_seconds:.1f}s old).")
+    rows = raw["baskets"]
     if not isinstance(rows, list):
-        raise ValueError("Open-baskets file must be a JSON list or {baskets: [...]}.")
+        raise ValueError("Open-baskets 'baskets' field must be a list.")
     return rows
 
 
