@@ -5,7 +5,7 @@ from goldhunter_alert import make_snapshot, alert_key, format_alert
 
 class GoldHunterAlertTests(unittest.TestCase):
     def flow(self):
-        t = pd.date_range("2026-12-08 09:00", periods=110, freq="min")
+        t = pd.date_range("2026-12-08 09:00", periods=67, freq="min")
         c = 2300 + np.arange(len(t))*.1 + np.sin(np.arange(len(t))/4)*.2
         return pd.DataFrame({
             "time": t.strftime("%Y.%m.%d %H:%M"), "open": c-.05,
