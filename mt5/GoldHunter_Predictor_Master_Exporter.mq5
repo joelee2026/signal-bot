@@ -111,6 +111,10 @@ void PublishSnapshot()
    // Export both broker server time and this terminal machine time.\n   // The Python adapter uses their delta to align timestamps with the VPS clock.\n   FileWrite(h, "SNAPSHOT", (string)((long)TimeCurrent()), (string)ArraySize(rows), (string)((long)TimeLocal()));
    for(int i = 0; i < ArraySize(rows); i++)
    {
+      // Keep CSV records single-line and protect the semicolon delimiter.
+      StringReplace(rows[i].comment, ";", "_");
+      StringReplace(rows[i].comment, "\r", " ");
+      StringReplace(rows[i].comment, "\n", " ");
       FileWrite(h,
          (string)rows[i].ticket,
          (string)rows[i].identifier,
@@ -120,10 +124,7 @@ void PublishSnapshot()
          DoubleToString(rows[i].open_price, 8),
          (string)rows[i].magic,
          (string)((long)rows[i].open_time),
-         StringReplace(rows[i].comment, ";", "_");
-      StringReplace(rows[i].comment, "\r", " ");
-      StringReplace(rows[i].comment, "\n", " ");
-      rows[i].comment,
+         rows[i].comment,
          (rows[i].is_grid ? "1" : "0"),
          (string)rows[i].parent_ticket,
          (string)rows[i].root_ticket
