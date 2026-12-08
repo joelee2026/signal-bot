@@ -122,6 +122,24 @@ No model achieved at least 90% precision on at least 15 development out-of-fold 
 
 The full experiment is in [ITERATION_LOOP_1_REPORT.md](ITERATION_LOOP_1_REPORT.md). The reusable loop is [iterative_model_loop.py](iterative_model_loop.py).
 
+## Feeder-input comparison: before grid vs after first grid
+
+The target remains eventual master basket outcome: BLUE = MASTER_WIN, RED = MASTER_LOSS. Compare two independently trained datasets:
+
+- Before grid: event timestamp = L1_open_time (master initial trade/fire).
+- After first grid: event timestamp = first_grid_time (first additional grid order). The basket must still be open at the selected checkpoint.
+
+Example commands (replace first_grid_time if the workbook uses another exact column name):
+
+```powershell
+py goldhunter_predictor.py --flow C:\GoldHunter\FBS_XAUUSD_M1_flow.csv --baskets C:\GoldHunter\MASTER_HISTORY_MAY_NOV_2026.xlsx --event-time-column L1_open_time --decision-minutes 0 --out results_before_grid
+py goldhunter_predictor.py --flow C:\GoldHunter\FBS_XAUUSD_M1_flow.csv --baskets C:\GoldHunter\MASTER_HISTORY_MAY_NOV_2026.xlsx --event-time-column first_grid_time --decision-minutes 0 --out results_after_first_grid
+```
+
+Feature families: price momentum/trend, candle body/close-location/wick rejection, MT5 tick-activity bursts, uptick/downtick imbalance, volatility/range, and spread/liquidity proxies. These are not true order-book liquidity. The current M1 export has tick counts and average spread, but no verified exchange volume, aggressor-side volume, DOM depth, resting orders or liquidity heatmap. Do not call tick count real traded volume or spread order-book depth.
+
+Run chronological walk-forward and held-out feature-group permutation comparisons separately for each event-time dataset. Report AUC, BLUE/RED precision, recall, coverage and calibration separately for each stage. The winning feeder is the one that improves out-of-sample prediction consistently, not the one with the best in-sample fit. Validate the first-grid timestamp against actual MT5 basket grouping before trusting post-grid results.
+
 ## Early-warning forecast ladder (multi-checkpoint)
 
 The current model evaluates a basket at one fixed checkpoint. To forecast earlier, train a separate model at each checkpoint so that minute-1 predictions are not confused with minute-5 predictions. Each model forecasts the eventual master basket outcome (`MASTER_WIN` vs `MASTER_LOSS`), conditional on the basket still being open.
