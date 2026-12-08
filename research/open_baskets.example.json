@@ -1,0 +1,10 @@
+{
+  "baskets": [
+    {
+      "basket_id": "MT5_MASTER_BASKET_ID",
+      "direction": "buy",
+      "L1_open_time": "2026-12-08 10:00:00",
+      "is_open": true
+    }
+  ]
+}
