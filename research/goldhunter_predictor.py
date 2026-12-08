@@ -116,6 +116,10 @@ def build_dataset(flow: pd.DataFrame, baskets: pd.DataFrame, minutes: int = 5) -
     rows = []
     for r in b.itertuples(index=False):
         target = pd.Timestamp(r.open_dt + pd.Timedelta(minutes=minutes))
+        # A prediction at minute five is meaningful only while the basket
+        # remains open. This is sample eligibility, never a model feature.
+        if r.close_dt <= target:
+            continue
         # CSV M1 timestamps mark candle OPEN. Only use a candle after its
         # complete one-minute interval has ended at/before the decision.
         cutoff = target - pd.Timedelta(minutes=1)
