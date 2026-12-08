@@ -84,6 +84,44 @@ Train-time ablation mean monthly AUC:
 
 The corrected eligible-sample result changes the interpretation: **price momentum is the main signal**, with EMA/Fudge providing a smaller incremental contribution. The ER-adaptive filter is worth keeping as a research feature, but it does not dominate the model. The current tick proxy and spread contribute little.
 
+## Iteration loop 1 — eight-model comparison and 90% target
+
+A second experiment compared eight model configurations on the same eligible five-minute dataset. June–October were used as chronological development folds; November was then used as the latest labelled-month comparison. For each fold, training rows were restricted to baskets whose outcome had resolved before the fold, plus a five-minute embargo.
+
+| Candidate | Mean development AUC | Mean development accuracy at 0.50 |
+|---|---:|---:|
+| ExtraTrees — momentum only | 0.7095 | 66.5% |
+| ExtraTrees — all features | 0.7050 | 68.2% |
+| CatBoost — all features | 0.7004 | 70.8% |
+| Logistic Regression — all features | 0.6999 | 66.3% |
+| GradientBoosting — all features | 0.6991 | 71.0% |
+| LightGBM — all features | 0.6923 | 70.6% |
+| Random Forest — all features | 0.6890 | 69.2% |
+| HistGradientBoosting — all features | 0.6776 | 70.8% |
+
+November results:
+
+| Candidate | AUC | Accuracy at 0.50 |
+|---|---:|---:|
+| GradientBoosting — all features | 0.7432 | 71.3% |
+| ExtraTrees — all features | 0.7426 | 70.8% |
+| CatBoost — all features | 0.7389 | **72.8%** |
+| LightGBM — all features | 0.7349 | 71.3% |
+| Logistic Regression — all features | 0.7291 | 69.7% |
+| ExtraTrees — momentum only | 0.7289 | 68.2% |
+| Random Forest — all features | 0.7260 | 70.3% |
+| HistGradientBoosting — all features | 0.7243 | 68.2% |
+
+The simple majority baseline in November was 64.6% by predicting RED for every basket. CatBoost's 72.8% was higher, but still far below 90%.
+
+### Did any model reach 90%?
+
+No model achieved at least 90% precision on at least 15 development out-of-fold predictions for either BLUE or RED using a threshold chosen exclusively on June–October. Some tiny subsets appeared to exceed 90%, but they did not transfer: e.g. Logistic Regression's five development BLUE predictions at 100% precision became two November selections, only one of which was BLUE.
+
+**Conclusion: the 90% target was not reached.** Do not continue tuning on November; that month has now been used in the candidate comparison and is no longer an untouched holdout. The next honest test is forward paper logging on new baskets with predictions captured before closure.
+
+The full experiment is in [ITERATION_LOOP_1_REPORT.md](ITERATION_LOOP_1_REPORT.md). The reusable loop is [iterative_model_loop.py](iterative_model_loop.py).
+
 ## Outputs
 
 The script writes:
