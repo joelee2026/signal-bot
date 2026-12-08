@@ -1,13 +1,13 @@
 # GoldHunter BLUE/RED Predictor — Research Module
 
-Research-only implementation for predicting/ranking GoldHunter master baskets as BLUE (`MASTER_WIN`) versus RED (`MASTER_LOSS`). **No live orders are placed.** This module is isolated under `research/`; it does not replace the existing Telegram signal matcher.
+Research-only implementation for ranking GoldHunter master baskets as BLUE (`MASTER_WIN`) versus RED (`MASTER_LOSS`). **No live orders are placed.** The module is isolated under `research/`; it does not replace the existing Telegram signal matcher.
 
-## GitHub indicator/source inspection
+## GitHub indicator research
 
-- [Fudge Filter](https://github.com/danerius/MetaTrader-FudgeIndicators): inspected `FudgeFilter.mq5` and the repository's MIT license. Its documented concepts are Efficiency Ratio (ER), ER-adaptive alpha, Trend Price and alpha-dependent slope correction. This project independently calculates causal Python features inspired by those formulas; it does not copy the MQL5 source.
-- [OrderFlow Scalper](https://github.com/mahmoud20138/OrderFlow-Scalper): inspected its delta and footprint architecture. Its delta logic requires actual tick-side buy/sell volume or footprint bars. The supplied FBS M1 CSV does **not** contain genuine aggressor-side volume or DOM depth, so uptick/downtick imbalance remains only a price-tick proxy. `buyflag` and `sellflag` are excluded because they duplicate tick counts.
+- [Fudge Filter](https://github.com/danerius/MetaTrader-FudgeIndicators): inspected `FudgeFilter.mq5` and its MIT license. Its key concepts are Efficiency Ratio (ER), ER-adaptive alpha, Trend Price and alpha-dependent slope correction. The predictor independently implements causal Python features inspired by those formulas; it does not copy the MQL5 source.
+- [OrderFlow Scalper](https://github.com/mahmoud20138/OrderFlow-Scalper): inspected its delta and footprint architecture. Its delta logic requires actual tick-side buy/sell volume or footprint bars. The supplied FBS M1 CSV does **not** contain genuine aggressor-side volume or DOM depth. Uptick/downtick imbalance is used only as a price-tick proxy; `buyflag` and `sellflag` are excluded because they duplicate tick counts.
 
-See [THIRD_PARTY_NOTES.md](THIRD_PARTY_NOTES.md) for provenance and license notes.
+Third-party provenance and license details are in [THIRD_PARTY_NOTES.md](THIRD_PARTY_NOTES.md).
 
 ## Run
 
@@ -22,64 +22,84 @@ python goldhunter_predictor.py \
   --out results
 ```
 
-The workbook must contain a `baskets` sheet with `L1_open_time`, `direction`, `basket_outcome`, and either `basket_duration_min` or `L1_close_time`. The supplied `basket_duration_min` values were checked against the latest `positions.close_time` for each `basket_id`; maximum discrepancy was 0.2 seconds.
+The workbook must contain a `baskets` sheet with `L1_open_time`, `direction`, `basket_outcome`, and either `basket_duration_min` or `L1_close_time`. The supplied `basket_duration_min` values were cross-checked against the latest `positions.close_time` per `basket_id`; maximum discrepancy was about 0.2 seconds.
 
-## Timing and validation rules
+## Eligibility and leakage controls
 
-1. CSV timestamps are treated as M1 candle **open** times. A candle is usable only after `candle_open + 1 minute <= decision_time`. The latest fully closed candle is selected; data older than two minutes after candle close is rejected.
-2. Feature snapshots are taken at five minutes after L1 open by default. No final MFE/MAE, final close, basket duration or post-decision variables are model features.
-3. Labels must be exactly `MASTER_WIN` or `MASTER_LOSS`; direction must be `buy` or `sell`. Unexpected values stop the run.
-4. Walk-forward folds are chronological by month. May is initial training; June–November are out-of-sample months.
-5. Training samples are purged unless their basket outcome had already closed before the test month, with an additional five-minute embargo.
-6. Model scores are **ranking scores, not calibrated probabilities**. AUC evaluates ranking. The top-decile metric is a retrospective within-month ranking diagnostic, not an immediately deployable fixed threshold.
-7. No order-flow delta is inferred from duplicated flags. Tick imbalance is not buyer/seller aggressor volume.
+1. A prediction is evaluated five minutes after L1 open by default. **Only baskets still open at that decision time are eligible.** This matches the live question: what is the eventual BLUE/RED outcome conditional on the basket still being active at minute five. Baskets already closed by then are excluded from both train and test.
+2. M1 timestamps are assumed to mark candle **open** times. A candle is used only if `candle_open + 1 minute <= decision_time`; the latest fully completed candle is selected. If its close is more than two minutes old, the basket snapshot is excluded.
+3. Labels must be exactly `MASTER_WIN` or `MASTER_LOSS`; directions must be `buy` or `sell`. Missing or unexpected values stop the run.
+4. No final MFE/MAE, final closing price, basket duration or post-decision variables are model inputs. Duration/close time is used only for minute-five eligibility and to purge labels not yet resolved at the start of a test month.
+5. Walk-forward folds are chronological by month. May is the initial training period; June–November are held-out test months. Training baskets are included only if their outcome closed before the test month, with an additional five-minute embargo.
+6. Model scores are **ranking scores, not calibrated probabilities**. AUC evaluates ranking. The top-decile result is a retrospective within-month ranking diagnostic; it uses each test month's score distribution and is not an immediately deployable threshold.
+7. Tick imbalance is not buyer/seller aggressor volume. No DOM/order-book edge is claimed.
 
-## Reproduced run — 8 December 2026
+## Corrected results — 8 December 2026
 
 Inputs:
 - `FBS_XAUUSD_M1_flow(2).csv`
 - `MASTER_HISTORY_MAY_NOV_2026(1).xlsx`
 
-Five-minute decision point; monthly expanding walk-forward with label-resolution purge and completed-bar cutoff:
+After requiring the basket to remain open at minute five and applying the completed-candle rule, **2,981 baskets** were eligible from the 4,773-basket history. Mean monthly BLUE rate in the complete eligible set was 31.7%.
 
-| Test month | Training baskets | Test baskets | BLUE base rate | AUC | Top 10% BLUE rate |
+Expanding monthly walk-forward, with unresolved-label purge and five-minute embargo:
+
+| Test month | Resolved prior training baskets | Eligible test baskets | Test BLUE rate | AUC | Monthly top 10% BLUE rate |
 |---|---:|---:|---:|---:|---:|
-| June | 511 | 890 | 20.2% | 0.846 | 66.3% |
-| July | 1,401 | 784 | 24.1% | 0.824 | 59.5% |
-| August | 2,185 | 804 | 22.9% | 0.832 | 72.8% |
-| September | 2,989 | 788 | 23.0% | 0.813 | 67.1% |
-| October | 3,777 | 681 | 19.2% | 0.805 | 62.3% |
-| November | 4,458 | 310 | 23.5% | 0.842 | 77.4% |
+| June | 327 | 476 | 33.4% | 0.698 | 70.8% |
+| July | 803 | 532 | 33.5% | 0.724 | 59.3% |
+| August | 1,335 | 484 | 33.5% | 0.694 | 73.5% |
+| September | 1,819 | 502 | 33.3% | 0.696 | 70.6% |
+| October | 2,321 | 465 | 26.5% | 0.716 | 63.8% |
+| November | 2,786 | 195 | 35.4% | 0.746 | 80.0% |
 
-Mean monthly AUC: **0.827**.
+Mean monthly AUC: **0.712** (test-size weighted AUC: **0.709**).
 
-Across test months, 4,257 baskets had a 22.0% BLUE base rate (938 BLUE). Per-month top-decile selections contained 285 BLUE / 428 selected (**66.6%**, Wilson 95% interval **62.0%–70.9%**). Each monthly top-decile selection was ranked within that test month. This retrospective selection metric should not be interpreted as a live threshold or net trading return.
+Across the six test folds, 2,654 eligible baskets had a 32.3% BLUE base rate (858 BLUE). The retrospective monthly top-decile selections contained **184 BLUE from 269 baskets (68.4%)**. The naive Wilson 95% interval is **62.6%–73.7%**; it assumes independent baskets and does not correct for overlapping trades or same-session clustering.
 
-### Held-out feature-group permutation
+### Which features mattered
 
-| Feature group | Mean AUC drop when shuffled |
+Held-out group permutation mean AUC drop:
+
+| Feature group | Mean AUC drop |
 |---|---:|
-| EMA/Fudge trend | 0.1288 |
-| Price momentum | 0.0516 |
-| Efficiency Ratio | 0.0097 |
-| Volatility/range | 0.0036 |
-| Tick features | 0.0002 |
-| Spread | 0.0000 |
+| Price momentum | 0.1027 |
+| EMA/Fudge trend | 0.0172 |
+| Volatility/range | 0.0078 |
+| Efficiency Ratio | 0.0057 |
+| Tick features | 0.0024 |
+| Spread | -0.0021 |
 
-EMA/Fudge trend structure contributed the most; price momentum was second. ER added a smaller incremental contribution. The current tick proxy and spread features added effectively no measurable ranking information in this test.
+Train-time ablation mean monthly AUC:
+
+| Feature set | Mean AUC |
+|---|---:|
+| Momentum only | 0.7138 |
+| All features | 0.7119 |
+| Without tick features | 0.7103 |
+| Without Efficiency Ratio | 0.7082 |
+| Without EMA/Fudge trend | 0.7050 |
+| Without momentum | 0.7028 |
+| EMA/Fudge only | 0.6867 |
+
+The corrected eligible-sample result changes the interpretation: **price momentum is the main signal**, with EMA/Fudge providing a smaller incremental contribution. The ER-adaptive filter is worth keeping as a research feature, but it does not dominate the model. The current tick proxy and spread contribute little.
 
 ## Outputs
 
-- `features.csv` — joined feature snapshots, decision times and outcomes
-- `walkforward_metrics.csv` — monthly AUC and top-decile statistics
-- `permutation_ablation.csv` — held-out group permutation importance
-- `oos_ranking_scores.csv` — out-of-sample basket ranking scores
+The script writes:
+- `features.csv` — eligible five-minute snapshots and outcomes
+- `walkforward_metrics.csv` — monthly AUC and top-decile statistics with Wilson intervals
+- `heldout_group_permutation.csv` — held-out feature-group permutation results
+- `feature_ablation.csv` — train-time feature-set ablations
+- `oos_ranking_scores.csv` — out-of-sample ranking scores per basket
 
 ## Limitations and next validation
 
-- Historical ranking performance is not evidence of positive net trading returns.
-- Scores are not calibrated probabilities.
-- Baskets can overlap in time and share market paths. The Wilson interval above assumes independent selected baskets and therefore may be too narrow. A day/session-block bootstrap is still needed.
-- October is weaker than several other months; regime robustness needs further investigation.
-- The master workbook ends in November. December flow data has no matching December basket labels.
-- Before considering EA integration, compare against a simpler EMA-only model, calibrate scores on past data only, use fixed thresholds derived from training data, estimate dependence-aware confidence intervals, and test execution costs on a truly untouched later sample.
+- This is historical ranking performance, not evidence of positive net trading returns.
+- Scores are not calibrated probabilities; the top-decile analysis is retrospective, not a live decision threshold.
+- Baskets can overlap and share market paths. The Wilson interval above likely understates uncertainty. A day/session-block bootstrap is still required.
+- A truly untouched later period is unavailable because the master workbook ends in November. December flow data has no matching December basket labels.
+- The M1 timestamp convention and the clock/timezone match between CSV and workbook must be confirmed against broker exports.
+- Before EA integration, calibrate scores using training data only, derive a fixed threshold from training only, estimate dependence-aware uncertainty, include actual spread/slippage/commission, and test on later labels.
+
+I’m not a financial advisor. Do not use this research result alone to authorize live trading.
