@@ -103,7 +103,7 @@ def calculate_features(raw: pd.DataFrame) -> pd.DataFrame:
     spread_std20 = spread.rolling(20, min_periods=10).std().replace(0, np.nan)
     f["spread_change5"] = f["spread5"] - spread.rolling(30).mean()
     f["spread_relative"] = f["spread5"] / spread_mean20.replace(0, np.nan)
-    f["spread_z20"] = (f["spread5"] - spread_mean20) / spread_std20
+    f["spread_z20"] = ((f["spread5"] - spread_mean20) / spread_std20).fillna(0.0)
     return f
 
 def build_dataset(flow: pd.DataFrame, baskets: pd.DataFrame, minutes: int = 5, event_time_column: str = "L1_open_time") -> pd.DataFrame:
