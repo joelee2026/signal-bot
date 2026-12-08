@@ -7,7 +7,8 @@ import numpy as np
 import pandas as pd
 
 from goldhunter_alert import (
-    make_snapshot, alert_key, format_alert, read_baskets, validate_model_metadata, classify_score
+    make_snapshot, alert_key, format_alert, read_baskets, validate_model_metadata, classify_score,
+    write_mt5_signal_file
 )
 from goldhunter_predictor import FEATURES
 
