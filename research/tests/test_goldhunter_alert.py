@@ -75,6 +75,15 @@ class GoldHunterAlertTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read_baskets(path, now=pd.Timestamp("2026-12-08 10:10:00"))
 
+    def test_zero_minute_checkpoint_uses_last_completed_bar(self):
+        x, decision, reason = make_snapshot(
+            self.flow(), self.basket(), decision_minutes=0,
+            now=pd.Timestamp("2026-12-08 10:00:30")
+        )
+        self.assertIsNone(reason)
+        self.assertEqual(decision, pd.Timestamp("2026-12-08 10:00"))
+        self.assertEqual(x.shape, (1, 25))
+
 
 if __name__ == "__main__":
     unittest.main()
