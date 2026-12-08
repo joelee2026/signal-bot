@@ -40,7 +40,7 @@ def read_baskets(path, max_snapshot_age_seconds=90, now=None):
     return rows
 
 
-def make_snapshot_from_features(f, basket, decision_minutes=5, max_lateness_minutes=2, now=None):
+def make_snapshot_from_features(f, basket, decision_minutes=5, max_lateness_minutes=2, now=None, max_flow_lag_seconds=120):
     required = {"basket_id", "direction", "L1_open_time", "is_open"}
     missing = required.difference(basket)
     if missing:
@@ -62,6 +62,9 @@ def make_snapshot_from_features(f, basket, decision_minutes=5, max_lateness_minu
     lateness = current - decision
     if lateness > pd.Timedelta(minutes=max_lateness_minutes):
         return None, decision, "decision_window_expired"
+    latest_bar_open = f.iloc[-1]["dt"]
+    if (current - latest_bar_open).total_seconds() > max_flow_lag_seconds:
+        return None, decision, "flow_csv_stale"
     times = f["dt"].to_numpy()
     # M1 timestamps denote candle OPEN. A bar is only closed after the
     # next minute begins. Never use the bar currently forming.
@@ -89,10 +92,10 @@ def make_snapshot_from_features(f, basket, decision_minutes=5, max_lateness_minu
     return x, decision, None
 
 
-def make_snapshot(flow, basket, decision_minutes=5, max_lateness_minutes=2, now=None):
+def make_snapshot(flow, basket, decision_minutes=5, max_lateness_minutes=2, now=None, max_flow_lag_seconds=120):
     """Convenience wrapper for tests and one-off use."""
     features = calculate_features(flow)
-    return make_snapshot_from_features(features, basket, decision_minutes, max_lateness_minutes, now)
+    return make_snapshot_from_features(features, basket, decision_minutes, max_lateness_minutes, now, max_flow_lag_seconds)
 
 
 def alert_key(basket_id, decision):
@@ -150,7 +153,7 @@ def run_once(args):
     sent, new_count = load_state(args.sent_state), 0
     for basket in baskets:
         snapshot, decision, reason = make_snapshot_from_features(
-            features, basket, args.decision_minutes, args.max_lateness_minutes, current
+            features, basket, args.decision_minutes, args.max_lateness_minutes, current, args.max_flow_lag_seconds
         )
         if reason:
             print(f"[SKIP] {basket.get('basket_id', '?')}: {reason}")
@@ -183,10 +186,12 @@ def main():
     p.add_argument("--poll-seconds", type=int, default=15)
     p.add_argument("--max-lateness-minutes", type=int, default=2,
                    help="Reject a decision if M1 data has advanced this far beyond its five-minute checkpoint")
+    p.add_argument("--max-flow-lag-seconds", type=int, default=120,
+                   help="Reject an M1 CSV whose newest row timestamp is this old")
     p.add_argument("--once", action="store_true")
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args()
-    if args.decision_minutes < 1 or args.poll_seconds < 1 or args.max_lateness_minutes < 0:
+    if args.decision_minutes < 1 or args.poll_seconds < 1 or args.max_lateness_minutes < 0 or args.max_flow_lag_seconds < 1:
         raise SystemExit("decision-minutes and poll-seconds must be positive; max-lateness must be non-negative.")
     print("GoldHunter research alert running; no orders will be placed.")
     while True:
