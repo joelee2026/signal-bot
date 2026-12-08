@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 from goldhunter_alert import (
-    make_snapshot, alert_key, format_alert, read_baskets, validate_model_metadata
+    make_snapshot, alert_key, format_alert, read_baskets, validate_model_metadata, classify_score
 )
 from goldhunter_predictor import FEATURES
 
@@ -62,6 +62,22 @@ class GoldHunterAlertTests(unittest.TestCase):
         msg = format_alert(self.basket(), pd.Timestamp("2026-12-08 10:05"), .71)
         self.assertIn("not calibrated", msg)
         self.assertIn("not a 90% signal", msg)
+
+    def test_confidence_band_classification(self):
+        self.assertEqual(classify_score(.80, .75, .25), "BLUE")
+        self.assertEqual(classify_score(.20, .75, .25), "RED")
+        self.assertEqual(classify_score(.50, .75, .25), "SKIP")
+
+    def test_reject_overlapping_thresholds(self):
+        with self.assertRaisesRegex(ValueError, "RED threshold cannot exceed BLUE threshold"):
+            classify_score(.5, .4, .6)
+
+    def test_skip_alert_mentions_checkpoint_and_thresholds(self):
+        msg = format_alert(self.basket(), pd.Timestamp("2026-12-08 10:05"), .50,
+                           blue_threshold=.75, red_threshold=.25, checkpoint=5)
+        self.assertIn("NO TRADE SIGNAL / SKIP", msg)
+        self.assertIn("L1 + 5 minute(s)", msg)
+        self.assertIn("RED threshold: 0.2500", msg)
 
     def test_open_basket_snapshot_must_be_fresh(self):
         payload = {
