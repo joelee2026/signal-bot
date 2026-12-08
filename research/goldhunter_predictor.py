@@ -95,7 +95,11 @@ def build_dataset(flow: pd.DataFrame, baskets: pd.DataFrame, minutes: int = 5) -
     b = baskets.copy()
     b["open_dt"] = pd.to_datetime(b["L1_open_time"], errors="coerce")
     b = b.dropna(subset=["open_dt"])
-    outcome_values = set(b["basket_outcome"].dropna().astype(str).unique())
+    if b["basket_outcome"].isna().any():
+        raise ValueError("Missing basket_outcome labels; cannot train on incomplete labels.")
+    if b["direction"].isna().any():
+        raise ValueError("Missing basket direction; cannot orient directional market features.")
+    outcome_values = set(b["basket_outcome"].astype(str).unique())
     unexpected = outcome_values.difference({"MASTER_WIN", "MASTER_LOSS"})
     if unexpected:
         raise ValueError(f"Unexpected basket_outcome labels: {sorted(unexpected)}")
