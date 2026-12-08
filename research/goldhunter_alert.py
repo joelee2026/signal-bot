@@ -102,16 +102,31 @@ def alert_key(basket_id, decision):
     return hashlib.sha256(raw).hexdigest()
 
 
-def format_alert(basket, decision, blue_score):
-    label = "BLUE WATCH" if blue_score >= 0.5 else "RED WATCH"
+def classify_score(blue_score, blue_threshold=0.5, red_threshold=0.5):
+    """Return BLUE, RED, or SKIP using fixed thresholds set before evaluation."""
+    if not (0.0 <= red_threshold <= 1.0 and 0.0 <= blue_threshold <= 1.0):
+        raise ValueError("BLUE/RED thresholds must be between 0 and 1.")
+    if red_threshold > blue_threshold:
+        raise ValueError("RED threshold cannot exceed BLUE threshold.")
+    if blue_score >= blue_threshold:
+        return "BLUE"
+    if blue_score <= red_threshold:
+        return "RED"
+    return "SKIP"
+
+
+def format_alert(basket, decision, blue_score, blue_threshold=0.5, red_threshold=0.5, checkpoint=5):
+    classification = classify_score(blue_score, blue_threshold, red_threshold)
+    label = {"BLUE": "BLUE WATCH", "RED": "RED WATCH", "SKIP": "NO TRADE SIGNAL / SKIP"}[classification]
     return (
-        f"GoldHunter {label}\nLikely master outcome: {'WIN' if blue_score >= 0.5 else 'LOSS'} (model lean)\nBasket: {basket['basket_id']}\n"
+        f"GoldHunter {label}\nPredicted master outcome: {classification}\nBasket: {basket['basket_id']}\n"
         f"Master direction: {str(basket['direction']).upper()}\n"
+        f"Checkpoint: L1 + {checkpoint} minute(s)\n"
         f"Decision time: {decision:%Y-%m-%d %H:%M:%S}\n"
         f"Raw BLUE ranking score: {blue_score:.4f}\n"
-        f"Model classification: {'BLUE' if blue_score >= 0.5 else 'RED'}\n\n"
-        "Research alert only. Score is not calibrated, is not a 90% signal, "
-        "and does not place or recommend an order."
+        f"RED threshold: {red_threshold:.4f} | BLUE threshold: {blue_threshold:.4f}\n\n"
+        "Research alert only. Score is not calibrated probability and is not a validated 90% signal. "
+        "No order is placed or recommended."
     )
 
 
@@ -190,7 +205,15 @@ def run_once(args):
         if key in sent:
             continue
         score = float(model.predict_proba(snapshot[FEATURES])[:, 1][0])
-        message = format_alert(basket, decision, score)
+        classification = classify_score(score, args.blue_threshold, args.red_threshold)
+        if classification == "SKIP" and not args.alert_skips:
+            print(f"[SKIP] {basket['basket_id']}: score {score:.4f} is between thresholds.")
+            sent.add(key)
+            save_state(args.sent_state, sent)
+            continue
+        message = format_alert(
+            basket, decision, score, args.blue_threshold, args.red_threshold, args.decision_minutes
+        )
         print(message, "\n" + "-" * 40)
         if args.dry_run:
             # Dry-run previews must not mark alerts as already delivered.
@@ -213,6 +236,12 @@ def main():
     p.add_argument("--event-time-column", default="L1_open_time", help="Must match the timestamp used to train the model")
     p.add_argument("--sent-state", default="goldhunter_alert_state.json")
     p.add_argument("--decision-minutes", type=int, default=5)
+    p.add_argument("--blue-threshold", type=float, default=0.5,
+                   help="Frozen BLUE cutoff selected on training data only.")
+    p.add_argument("--red-threshold", type=float, default=0.5,
+                   help="Frozen RED cutoff selected on training data only.")
+    p.add_argument("--alert-skips", action="store_true",
+                   help="Also send Telegram messages for scores in the SKIP band.")
     p.add_argument("--poll-seconds", type=int, default=15)
     p.add_argument("--max-lateness-minutes", type=int, default=2,
                    help="Reject a decision if M1 data has advanced this far beyond its five-minute checkpoint")
@@ -223,8 +252,9 @@ def main():
     args = p.parse_args()
     if args.metadata is None:
         args.metadata = str(Path(args.model).with_suffix(".metadata.json"))
-    if args.decision_minutes < 0 or args.poll_seconds < 1 or args.max_lateness_minutes < 0 or args.max_flow_lag_seconds < 1:
-        raise SystemExit("decision-minutes must be non-negative; poll-seconds and max-flow-lag must be positive; max-lateness must be non-negative.")
+    if (args.decision_minutes < 0 or args.poll_seconds < 1 or args.max_lateness_minutes < 0
+            or args.max_flow_lag_seconds < 1 or not (0 <= args.red_threshold <= args.blue_threshold <= 1)):
+        raise SystemExit("Require decision-minutes >= 0, poll-seconds/max-flow-lag > 0, max-lateness >= 0, and 0 <= RED threshold <= BLUE threshold <= 1.")
     print("GoldHunter research alert running; no orders will be placed.")
     while True:
         try:
