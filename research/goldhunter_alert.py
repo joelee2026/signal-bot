@@ -105,7 +105,7 @@ def alert_key(basket_id, decision):
 def format_alert(basket, decision, blue_score):
     label = "BLUE WATCH" if blue_score >= 0.5 else "RED WATCH"
     return (
-        f"GoldHunter {label}\nBasket: {basket['basket_id']}\n"
+        f"GoldHunter {label}\nLikely master outcome: {'WIN' if blue_score >= 0.5 else 'LOSS'} (model lean)\nBasket: {basket['basket_id']}\n"
         f"Master direction: {str(basket['direction']).upper()}\n"
         f"Decision time: {decision:%Y-%m-%d %H:%M:%S}\n"
         f"Raw BLUE ranking score: {blue_score:.4f}\n"
