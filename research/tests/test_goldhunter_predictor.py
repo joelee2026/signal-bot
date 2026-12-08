@@ -33,6 +33,13 @@ class GoldHunterPredictorTests(unittest.TestCase):
             "basket_duration_min": 20.0,
         }])
 
+    def test_zero_minute_entry_uses_only_previous_completed_bar(self):
+        dataset = build_dataset(self.synthetic_flow(), self.synthetic_basket(), minutes=0)
+        self.assertEqual(len(dataset), 1)
+        self.assertEqual(dataset.iloc[0]["decision_dt"], pd.Timestamp("2026-06-01 11:50:00"))
+        self.assertEqual(dataset.iloc[0]["feature_dt"], pd.Timestamp("2026-06-01 11:49:00"))
+        self.assertEqual(dataset.iloc[0]["event_time_column"], "L1_open_time")
+
     def test_completed_minute_bar_is_used(self):
         dataset = build_dataset(self.synthetic_flow(), self.synthetic_basket(), minutes=5)
         self.assertEqual(len(dataset), 1)
