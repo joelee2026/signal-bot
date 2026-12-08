@@ -115,6 +115,19 @@ class GoldHunterAlertTests(unittest.TestCase):
         }
         validate_model_metadata(metadata, 0, "L1_open_time")
 
+    def test_mt5_signal_file_is_written_atomically_with_expected_fields(self):
+        basket = self.basket()
+        decision = pd.Timestamp("2026-12-08 10:05")
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "mt5" / "goldhunter_signal.txt"
+            write_mt5_signal_file(path, basket, decision, .81, "BLUE", .25, .75, 5, "model.joblib")
+            content = path.read_text(encoding="ascii")
+            self.assertIn("signal=BLUE", content)
+            self.assertIn("basket_id=GH-1", content)
+            self.assertIn("checkpoint=5", content)
+            self.assertIn("status=EXPERIMENTAL_RESEARCH_ONLY", content)
+            self.assertFalse(path.with_suffix(".txt.tmp").exists())
+
     def test_zero_minute_checkpoint_uses_last_completed_bar(self):
         x, decision, reason = make_snapshot(
             self.flow(), self.basket(), decision_minutes=0,
