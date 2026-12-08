@@ -143,12 +143,41 @@ def save_state(path, sent):
     tmp.replace(p)
 
 
+
+def validate_model_metadata(metadata, decision_minutes, event_time_column):
+    """Fail closed when a model is used at the wrong forecast checkpoint."""
+    required = {"decision_minutes", "event_time_column", "features", "status"}
+    missing = required.difference(metadata)
+    if missing:
+        raise ValueError(f"Model metadata missing required fields: {sorted(missing)}; retrain with the current pipeline.")
+    if int(metadata["decision_minutes"]) != int(decision_minutes):
+        raise ValueError(
+            f"Checkpoint mismatch: model was trained for L1+{metadata['decision_minutes']}m, "
+            f"but runner requested L1+{decision_minutes}m."
+        )
+    if metadata["event_time_column"] != event_time_column:
+        raise ValueError(
+            f"Event timestamp mismatch: model uses {metadata['event_time_column']}, "
+            f"runner requested {event_time_column}."
+        )
+    if metadata["features"] != FEATURES:
+        raise ValueError("Model feature schema does not match this alert runner; retrain the model.")
+    if metadata["status"] != "EXPERIMENTAL_RESEARCH_ONLY":
+        raise ValueError("Model metadata status is not approved for this research runner.")
+
+
+def load_checked_model(model_path, metadata_path, decision_minutes, event_time_column):
+    metadata = json.loads(Path(metadata_path).read_text(encoding="utf-8"))
+    validate_model_metadata(metadata, decision_minutes, event_time_column)
+    return joblib.load(model_path)
+
+
 def run_once(args):
     flow = pd.read_csv(args.flow)
     features = calculate_features(flow)  # compute once per poll, not once per basket
     current = pd.Timestamp.now()
     baskets = read_baskets(args.open_baskets, now=current)
-    model = joblib.load(args.model)
+    model = load_checked_model(args.model, args.metadata, args.decision_minutes, args.event_time_column)
     sent, new_count = load_state(args.sent_state), 0
     for basket in baskets:
         snapshot, decision, reason = make_snapshot_from_features(
@@ -180,6 +209,8 @@ def main():
     p.add_argument("--flow", required=True, help="Live append-only M1 flow CSV")
     p.add_argument("--open-baskets", required=True, help="Current open baskets JSON export")
     p.add_argument("--model", required=True, help="Local model from train_alert_model.py")
+    p.add_argument("--metadata", help="Matching model metadata JSON; defaults to model filename with .metadata.json suffix")
+    p.add_argument("--event-time-column", default="L1_open_time", help="Must match the timestamp used to train the model")
     p.add_argument("--sent-state", default="goldhunter_alert_state.json")
     p.add_argument("--decision-minutes", type=int, default=5)
     p.add_argument("--poll-seconds", type=int, default=15)
@@ -190,6 +221,8 @@ def main():
     p.add_argument("--once", action="store_true")
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args()
+    if args.metadata is None:
+        args.metadata = str(Path(args.model).with_suffix(".metadata.json"))
     if args.decision_minutes < 0 or args.poll_seconds < 1 or args.max_lateness_minutes < 0 or args.max_flow_lag_seconds < 1:
         raise SystemExit("decision-minutes must be non-negative; poll-seconds and max-flow-lag must be positive; max-lateness must be non-negative.")
     print("GoldHunter research alert running; no orders will be placed.")
