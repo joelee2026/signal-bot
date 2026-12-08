@@ -253,3 +253,19 @@ The script writes:
 - Before EA integration, calibrate scores using training data only, derive a fixed threshold from training only, estimate dependence-aware uncertainty, include actual spread/slippage/commission, and test on later labels.
 
 I’m not a financial advisor. Do not use this research result alone to authorize live trading.
+
+
+## External feeder adapter (experimental)
+
+The optional `external_feeder.py` adapter performs a backward as-of join from predictor decision timestamps to pre-aggregated external market snapshots. It never selects a snapshot later than the decision time, and its default maximum age is 120 seconds. Missing or stale observations remain missing; they are not replaced with fabricated zero volume or liquidity.
+
+Example:
+```bash
+python external_feeder.py --decisions features.csv --feeder gc_snapshots.csv --source gc --timestamp-column time --max-age-seconds 120 --out features_with_gc.csv
+```
+
+Accepted timestamped input fields:
+- Dukascopy: `quote_count`, `spread`, `mid_return_1m`, `mid_range_1m`, `indicative_volume`, `quote_rate`. These are quote/activity indicators; `indicative_volume` is not consolidated exchange aggressor volume.
+- COMEX GC: `trade_count`, `trade_volume`, `buy_volume`, `sell_volume`, `delta`, `bid_depth`, `ask_depth`, `microprice`, `book_spread`. Only populate trade-side and depth fields from a source that actually provides exchange trade and order-book data.
+
+The adapter is intentionally separate from model training. Do not interpret the joined CSV as evidence of predictive uplift. Compare FBS-only and FBS-plus-feeder models on identical chronological folds and eligible baskets before considering the feeder useful.
