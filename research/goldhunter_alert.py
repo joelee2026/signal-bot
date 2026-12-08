@@ -243,12 +243,25 @@ def run_once(args):
         )
         print(message, "\n" + "-" * 40)
         if args.dry_run:
-            # Dry-run previews must not mark alerts as already delivered.
+            # Dry-run previews must not publish files or mark alerts as delivered.
             new_count += 1
             continue
-        send_telegram(message, os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("TELEGRAM_CHAT_ID"))
+        delivered = False
+        if args.mt5_signal_file:
+            write_mt5_signal_file(
+                args.mt5_signal_file, basket, decision, score, classification,
+                args.red_threshold, args.blue_threshold, args.decision_minutes,
+                Path(args.model).name
+            )
+            delivered = True
+        token, chat_id = os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("TELEGRAM_CHAT_ID")
+        if token or chat_id:
+            send_telegram(message, token, chat_id)
+            delivered = True
+        if not delivered:
+            raise RuntimeError("No alert destination configured. Set --mt5-signal-file or both Telegram environment variables.")
         sent.add(key)
-        # Persist after each successful send so a later failure cannot replay it.
+        # Persist after each successful destination write/send so a later failure cannot replay it.
         save_state(args.sent_state, sent)
         new_count += 1
     return new_count
