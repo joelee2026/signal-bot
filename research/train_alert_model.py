@@ -34,7 +34,7 @@ def main():
         "blue_rate": float(d["y"].mean()),
         "max_training_entry_time": d["open_dt"].max().isoformat(),
         "features": FEATURES,
-        "decision_minutes": 5,
+        "decision_minutes": float((pd.to_datetime(d["decision_dt"]) - pd.to_datetime(d["open_dt"])).dt.total_seconds().median() / 60) if "decision_dt" in d.columns and "open_dt" in d.columns else None,
         "raw_score_is_calibrated_probability": False,
         "status": "EXPERIMENTAL_RESEARCH_ONLY",
         "precision_90_validated": False,
