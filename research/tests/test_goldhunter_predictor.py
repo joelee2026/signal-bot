@@ -51,6 +51,23 @@ class GoldHunterPredictorTests(unittest.TestCase):
         self.assertTrue(len(values) > 0)
         self.assertTrue(((values >= 0) & (values <= 1)).all())
 
+    def test_basket_closed_before_decision_is_excluded(self):
+        early = self.synthetic_basket()
+        early.loc[0, "basket_id"] = 1
+        early.loc[0, "basket_duration_min"] = 2.0
+        still_open = self.synthetic_basket()
+        still_open.loc[0, "basket_id"] = 2
+        still_open.loc[0, "basket_duration_min"] = 20.0
+        baskets = pd.concat([early, still_open], ignore_index=True)
+        dataset = build_dataset(self.synthetic_flow(), baskets, minutes=5)
+        self.assertEqual(dataset["basket_id"].tolist(), [2])
+
+    def test_missing_outcome_is_rejected(self):
+        baskets = self.synthetic_basket()
+        baskets.loc[0, "basket_outcome"] = None
+        with self.assertRaises(ValueError):
+            build_dataset(self.synthetic_flow(), baskets, minutes=5)
+
     def test_wilson_interval(self):
         low, high = wilson_interval(66, 100)
         self.assertLessEqual(low, 0.66)
