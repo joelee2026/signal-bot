@@ -81,17 +81,26 @@ def main():
 
     ds = pd.read_csv(args.features, parse_dates=["open_dt", "close_dt", "decision_dt"])
     results = []
+    active_sources = []
     for source, path in (("dukascopy", args.dukascopy), ("gc", args.gc)):
         if not path:
             continue
         feeder = load_feeder(path, source, args.timestamp_column)
+        # Keep previously joined feature columns but remove join metadata so
+        # each subsequent as-of join has a single unambiguous timestamp key.
+        ds = ds.drop(columns=["source_timestamp", "ext_feeder_age_seconds", "ext_feeder_available"], errors="ignore")
         ds = align_feeder(ds, feeder, max_age_seconds=args.max_age_seconds)
         columns = [c for c in SOURCE_FIELDS[source] if c in ds.columns]
         if not columns:
             raise SystemExit(f"No supported {source} fields found in feeder file.")
         if ds[columns].notna().sum().min() == 0:
             raise SystemExit(f"No usable {source} observations after timestamp alignment.")
+        active_sources.append((source, columns))
         results.append(evaluate_variant(ds, source, columns, args.embargo_minutes))
+
+    if len(active_sources) == 2:
+        combined_columns = active_sources[0][1] + active_sources[1][1]
+        results.append(evaluate_variant(ds, "dukascopy_plus_gc", combined_columns, args.embargo_minutes))
 
     if not results:
         raise SystemExit("Supply --dukascopy and/or --gc to run an external-feeder comparison.")
