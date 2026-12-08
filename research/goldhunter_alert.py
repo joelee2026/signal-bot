@@ -29,7 +29,7 @@ def read_baskets(path):
     return rows
 
 
-def make_snapshot(flow, basket, decision_minutes=5):
+def make_snapshot_from_features(f, basket, decision_minutes=5, max_lateness_minutes=2):
     required = {"basket_id", "direction", "L1_open_time", "is_open"}
     missing = required.difference(basket)
     if missing:
@@ -43,7 +43,6 @@ def make_snapshot(flow, basket, decision_minutes=5):
     if entry.tzinfo is not None:
         raise ValueError("Use timezone-naive timestamps in the same broker timezone for the basket JSON and M1 CSV.")
     decision = entry + pd.Timedelta(minutes=decision_minutes)
-    f = calculate_features(flow)
     times = f["dt"].to_numpy()
     # M1 timestamps denote candle OPEN; at entry+5m, entry+4m is the
     # last candle that has fully closed.
@@ -54,8 +53,11 @@ def make_snapshot(flow, basket, decision_minutes=5):
     candle = f.iloc[j]
     if candle["dt"] > cutoff:
         return None, decision, "unfinished_bar"
-    if f.iloc[-1]["dt"] + pd.Timedelta(minutes=1) < decision:
+    latest_bar_close = f.iloc[-1]["dt"] + pd.Timedelta(minutes=1)
+    if latest_bar_close < decision:
         return None, decision, "decision_time_not_reached"
+    if latest_bar_close - decision > pd.Timedelta(minutes=max_lateness_minutes):
+        return None, decision, "decision_window_expired"
     age = decision - (candle["dt"] + pd.Timedelta(minutes=1))
     if age < pd.Timedelta(0) or age > pd.Timedelta(minutes=2):
         return None, decision, "stale_or_missing_m1_data"
@@ -69,6 +71,12 @@ def make_snapshot(flow, basket, decision_minutes=5):
     if x.isna().any(axis=None):
         return None, decision, "feature_warmup_or_missing_value"
     return x, decision, None
+
+
+def make_snapshot(flow, basket, decision_minutes=5, max_lateness_minutes=2):
+    """Convenience wrapper for tests and one-off use."""
+    features = calculate_features(flow)
+    return make_snapshot_from_features(features, basket, decision_minutes, max_lateness_minutes)
 
 
 def alert_key(basket_id, decision):
@@ -119,11 +127,14 @@ def save_state(path, sent):
 
 def run_once(args):
     flow = pd.read_csv(args.flow)
+    features = calculate_features(flow)  # compute once per poll, not once per basket
     baskets = read_baskets(args.open_baskets)
     model = joblib.load(args.model)
     sent, new_count = load_state(args.sent_state), 0
     for basket in baskets:
-        snapshot, decision, reason = make_snapshot(flow, basket, args.decision_minutes)
+        snapshot, decision, reason = make_snapshot_from_features(
+            features, basket, args.decision_minutes, args.max_lateness_minutes
+        )
         if reason:
             print(f"[SKIP] {basket.get('basket_id', '?')}: {reason}")
             continue
@@ -153,11 +164,13 @@ def main():
     p.add_argument("--sent-state", default="goldhunter_alert_state.json")
     p.add_argument("--decision-minutes", type=int, default=5)
     p.add_argument("--poll-seconds", type=int, default=15)
+    p.add_argument("--max-lateness-minutes", type=int, default=2,
+                   help="Reject a decision if M1 data has advanced this far beyond its five-minute checkpoint")
     p.add_argument("--once", action="store_true")
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args()
-    if args.decision_minutes < 1 or args.poll_seconds < 1:
-        raise SystemExit("decision-minutes and poll-seconds must be positive.")
+    if args.decision_minutes < 1 or args.poll_seconds < 1 or args.max_lateness_minutes < 0:
+        raise SystemExit("decision-minutes and poll-seconds must be positive; max-lateness must be non-negative.")
     print("GoldHunter research alert running; no orders will be placed.")
     while True:
         try:
