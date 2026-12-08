@@ -184,9 +184,11 @@ def walk_forward(ds: pd.DataFrame, embargo_minutes: int = 5):
     metrics, permutations, ablations, predictions = [], [], [], []
     groups = {
         "ema_and_fudge": [x for x in FEATURES if x.startswith("ema") or x.startswith("fudge")],
+        "candle_structure": [x for x in FEATURES if x.startswith("candle_") or x.startswith("close_location") or x.startswith("wick_")],
         "price_momentum": [x for x in FEATURES if x.startswith("ret")],
         "efficiency_ratio": [x for x in FEATURES if x.startswith("er")],
-        "tick_features": [x for x in FEATURES if x.startswith("ticks") or x.startswith("imbalance")],
+        "tick_activity_and_imbalance": [x for x in FEATURES if x.startswith("ticks") or x.startswith("imbalance")],
+        "spread_liquidity_proxies": [x for x in FEATURES if x.startswith("spread")],
         "volatility": [x for x in FEATURES if x.startswith("atr") or x.startswith("range")],
         "spread": [x for x in FEATURES if x.startswith("spread")]
     }
