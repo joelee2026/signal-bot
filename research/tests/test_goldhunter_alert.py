@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import numpy as np
@@ -137,7 +138,7 @@ class GoldHunterAlertTests(unittest.TestCase):
             path.write_text("time,open,high,low,close,ticks,upticks,downticks,buyflag,sellflag,avg_spread\\n")
             cache = FlowFeatureCache()
             sentinel = pd.DataFrame({"dt": [pd.Timestamp("2026-12-08 10:00")]})
-            with unittest.mock.patch.object(alert_module, "calculate_features", return_value=sentinel) as calc:
+            with patch.object(alert_module, "calculate_features", return_value=sentinel) as calc:
                 self.assertIs(cache.get(path), sentinel)
                 self.assertIs(cache.get(path), sentinel)
                 self.assertEqual(calc.call_count, 1)
