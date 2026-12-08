@@ -39,19 +39,18 @@ bool ParseGridParent(const string comment, ulong &parent)
       return false;
 
    string tail = StringSubstr(comment, plen);
-   string digits = "";
+   if(StringLen(tail) == 0)
+      return false;
+
+   // Require the entire suffix to be numeric: reject grid_123abc, grid_123_extra, etc.
    for(int i = 0; i < StringLen(tail); i++)
    {
       ushort ch = StringGetCharacter(tail, i);
-      if(ch >= '0' && ch <= '9')
-         digits += ShortToString(ch);
-      else
-         break;
+      if(ch < '0' || ch > '9')
+         return false;
    }
-   if(StringLen(digits) == 0)
-      return false;
 
-   parent = (ulong)StringToInteger(digits);
+   parent = (ulong)StringToInteger(tail);
    return (parent > 0);
 }
 
@@ -121,7 +120,10 @@ void PublishSnapshot()
          DoubleToString(rows[i].open_price, 8),
          (string)rows[i].magic,
          (string)((long)rows[i].open_time),
-         rows[i].comment,
+         StringReplace(rows[i].comment, ";", "_");
+      StringReplace(rows[i].comment, "\r", " ");
+      StringReplace(rows[i].comment, "\n", " ");
+      rows[i].comment,
          (rows[i].is_grid ? "1" : "0"),
          (string)rows[i].parent_ticket,
          (string)rows[i].root_ticket
