@@ -16,9 +16,10 @@ input string InpSoundFile        = "alert.wav";
 input bool   InpShowPanel        = true;
 
 string   g_last_signal_id = "";
-datetime g_last_file_time = 0;
+
 string   g_last_message = "Waiting for GoldHunter predictor...";
 string   g_object_prefix = "GH_PREDICTOR_";
+string   g_seen_file = "goldhunter_last_signal_id.txt";
 
 // Expected file format (UTF-8 text, one key=value per line):
 // id=unique-basket-checkpoint-id
@@ -124,6 +125,27 @@ void DrawPanel()
    ObjectSetString(0,name,OBJPROP_TEXT,g_last_message);
 }
 
+string LoadLastSignalId()
+{
+   int h=FileOpen(g_seen_file,FILE_READ|FILE_TXT|FILE_ANSI);
+   if(h==INVALID_HANDLE) return "";
+   string value=TrimValue(FileReadString(h));
+   FileClose(h);
+   return value;
+}
+
+void SaveLastSignalId(string value)
+{
+   int h=FileOpen(g_seen_file,FILE_WRITE|FILE_TXT|FILE_ANSI);
+   if(h==INVALID_HANDLE)
+   {
+      Print("GoldHunter: could not persist last signal ID.");
+      return;
+   }
+   FileWriteString(h,value);
+   FileClose(h);
+}
+
 void CheckSignal()
 {
    string id, msg, signal;
@@ -133,6 +155,7 @@ void CheckSignal()
       return;
 
    g_last_signal_id=id;
+   SaveLastSignalId(id);
    g_last_message=msg;
    Print(msg);
    if(InpPopupAlert)
@@ -154,6 +177,7 @@ int OnInit()
    if(InpPollSeconds<1)
       return INIT_PARAMETERS_INCORRECT;
    EventSetTimer(InpPollSeconds);
+   g_last_signal_id=LoadLastSignalId();
    g_last_message="GoldHunter predictor bridge active. Waiting for signal file: "+InpSignalFile;
    DrawPanel();
    CheckSignal();
