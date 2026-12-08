@@ -214,12 +214,34 @@ def write_mt5_signal_file(path, basket, decision, score, classification,
     tmp.replace(p)
 
 
-def run_once(args):
-    flow = pd.read_csv(args.flow)
-    features = calculate_features(flow)  # compute once per poll, not once per basket
+
+class FlowFeatureCache:
+    """Keep the expensive feature matrix in memory; recompute only when the CSV changes."""
+    def __init__(self):
+        self._signature = None
+        self._features = None
+
+    def get(self, path):
+        p = Path(path)
+        stat = p.stat()
+        signature = (stat.st_mtime_ns, stat.st_size)
+        if signature != self._signature:
+            # Parse and calculate once per file update, not on every polling cycle.
+            raw = pd.read_csv(p)
+            self._features = calculate_features(raw)
+            self._signature = signature
+        if self._features is None or self._features.empty:
+            raise ValueError("M1 flow file contains no usable candles.")
+        return self._features
+
+
+def run_once(args, model=None, feature_cache=None):
+    feature_cache = feature_cache or FlowFeatureCache()
+    features = feature_cache.get(args.flow)
     current = pd.Timestamp.now()
     baskets = read_baskets(args.open_baskets, now=current)
-    model = load_checked_model(args.model, args.metadata, args.decision_minutes, args.event_time_column)
+    if model is None:
+        model = load_checked_model(args.model, args.metadata, args.decision_minutes, args.event_time_column)
     sent, new_count = load_state(args.sent_state), 0
     for basket in baskets:
         snapshot, decision, reason = make_snapshot_from_features(
@@ -284,7 +306,7 @@ def main():
                    help="Also send Telegram messages for scores in the SKIP band.")
     p.add_argument("--mt5-signal-file",
                    help="Optional local path to the MT5 Common\\Files or terminal MQL5/Files signal bridge file.")
-    p.add_argument("--poll-seconds", type=int, default=15)
+    p.add_argument("--poll-seconds", type=float, default=1.0)
     p.add_argument("--max-lateness-minutes", type=int, default=2,
                    help="Reject a decision if M1 data has advanced this far beyond its five-minute checkpoint")
     p.add_argument("--max-flow-lag-seconds", type=int, default=120,
@@ -294,13 +316,15 @@ def main():
     args = p.parse_args()
     if args.metadata is None:
         args.metadata = str(Path(args.model).with_suffix(".metadata.json"))
-    if (args.decision_minutes < 0 or args.poll_seconds < 1 or args.max_lateness_minutes < 0
+    if (args.decision_minutes < 0 or args.poll_seconds < 0.2 or args.max_lateness_minutes < 0
             or args.max_flow_lag_seconds < 1 or not (0 <= args.red_threshold <= args.blue_threshold <= 1)):
-        raise SystemExit("Require decision-minutes >= 0, poll-seconds/max-flow-lag > 0, max-lateness >= 0, and 0 <= RED threshold <= BLUE threshold <= 1.")
+        raise SystemExit("Require decision-minutes >= 0, poll-seconds >= 0.2/max-flow-lag > 0, max-lateness >= 0, and 0 <= RED threshold <= BLUE threshold <= 1.")
     print("GoldHunter research alert running; no orders will be placed.")
+    model = load_checked_model(args.model, args.metadata, args.decision_minutes, args.event_time_column)
+    feature_cache = FlowFeatureCache()
     while True:
         try:
-            count = run_once(args)
+            count = run_once(args, model=model, feature_cache=feature_cache)
             if count:
                 print(f"[ALERT] {count} new basket(s)")
         except FileNotFoundError as exc:
