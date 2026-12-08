@@ -8,7 +8,7 @@
 #property description "GoldHunter BLUE/RED/SKIP research alert bridge. No auto trading."
 
 input string InpSignalFile       = "goldhunter_signal.txt"; // MQL5/Files
-input int    InpPollSeconds      = 1;
+input int    InpPollMilliseconds = 250; // 250 ms file polling; alert delivery still depends on OS/network
 input bool   InpPopupAlert       = true;
 input bool   InpPushNotification = false; // configure MT5 Notifications first
 input bool   InpSoundAlert       = true;
@@ -174,9 +174,13 @@ void CheckSignal()
 
 int OnInit()
 {
-   if(InpPollSeconds<1)
+   if(InpPollMilliseconds<100)
       return INIT_PARAMETERS_INCORRECT;
-   EventSetTimer(InpPollSeconds);
+   if(!EventSetMillisecondTimer(InpPollMilliseconds))
+   {
+      Print("GoldHunter: millisecond timer setup failed: ", GetLastError());
+      return INIT_FAILED;
+   }
    g_last_signal_id=LoadLastSignalId();
    g_last_message="GoldHunter predictor bridge active. Waiting for signal file: "+InpSignalFile;
    DrawPanel();
