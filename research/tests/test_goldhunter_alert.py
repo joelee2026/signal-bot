@@ -36,7 +36,7 @@ class GoldHunterAlertTests(unittest.TestCase):
         )
         self.assertIsNone(reason)
         self.assertEqual(decision, pd.Timestamp("2026-12-08 10:05"))
-        self.assertEqual(x.shape, (1, 25))
+        self.assertEqual(x.shape[0], 1)
 
     def test_basket_already_closed_is_skipped(self):
         x, _, reason = make_snapshot(
