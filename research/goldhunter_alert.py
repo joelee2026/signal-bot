@@ -12,12 +12,11 @@ from goldhunter_predictor import FEATURES, calculate_features
 
 DIRECTIONAL = [
     "ret5", "ret10", "ret15", "ret30", "ema9_slope5", "ema20_slope5",
-    "ema50_slope5", "ema20_50_gap", "fudge_line_gap", "fudge_slope",
+    "ema50_slope5", "ema20_50_gap", "fudge_line_gap", "fudge_slope", "candle_body_pct", "close_location", "wick_rejection",
 ]
 NON_DIRECTIONAL = [
     "er5", "er10", "er15", "er30", "er35", "atr14_pct", "range5_pct",
-    "range15_pct", "range30_pct", "ticks5_log", "ticks15_log",
-    "imbalance5", "imbalance15", "spread5", "spread_change5",
+    "range15_pct", "range30_pct", "ticks5_log", "ticks15_log", "ticks_burst5", "ticks_burst15", "imbalance5", "imbalance15", "spread5", "spread_change5", "spread_relative", "spread_z20",
 ]
 
 
