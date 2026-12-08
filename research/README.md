@@ -269,3 +269,37 @@ Accepted timestamped input fields:
 - COMEX GC: `trade_count`, `trade_volume`, `buy_volume`, `sell_volume`, `delta`, `bid_depth`, `ask_depth`, `microprice`, `book_spread`. Only populate trade-side and depth fields from a source that actually provides exchange trade and order-book data.
 
 The adapter is intentionally separate from model training. Do not interpret the joined CSV as evidence of predictive uplift. Compare FBS-only and FBS-plus-feeder models on identical chronological folds and eligible baskets before considering the feeder useful.
+
+
+## Independent XAUUSD market feed (Dukascopy)
+
+An optional independent spot-gold quote feed can be downloaded for matched research against FBS. The downloader is `download_xauusd_dukascopy.py`; it requests finished M1 BID and ASK candle files, pairs matching UTC minute timestamps, and writes bid/ask OHLC, mid OHLC, close spread and tick-activity volume.
+
+Install requirements from this directory, then run:
+
+```bash
+python download_xauusd_dukascopy.py \
+  --start 2026-05-01 \
+  --end 2026-12-01 \
+  --out data/dukascopy_xauusd_m1.csv
+```
+
+The end date is exclusive. The raw CSV is local research data and should not be committed to GitHub. The public downloader rate-limits requests with a pause and retries transient failures. Missing hours/minutes are not filled with fabricated prices.
+
+**Feed interpretation:** Dukascopy XAUUSD is an independent OTC/CFD quote source, not the user's FBS execution feed and not centralized COMEX futures data. BID/ASK spread and tick volume are quote/activity measures; tick volume is not consolidated traded volume or verified aggressor-side buy/sell flow. Use it as an independent price/quote-activity confirmation only.
+
+Before merging with FBS features, normalize source timestamps to UTC and verify the FBS export timezone using known matching bars. Convert explicitly; do not simply relabel timezone-naive broker times as UTC. For each basket prediction, use only the latest fully completed Dukascopy M1 candle whose close time is at or before the decision timestamp. Any as-of join must be backward-only; never use a later candle.
+
+The existing `compare_external_feeders.py` expects pre-aggregated timestamped feeder columns such as `quote_count`, `spread`, `mid_return_1m`, `mid_range_1m`, `indicative_volume`, and `quote_rate`. Convert the downloaded M1 feed into those columns using a separate causal aggregation step, then run:
+
+```bash
+python compare_external_feeders.py \
+  --features results/features.csv \
+  --dukascopy data/dukascopy_snapshots.csv \
+  --timestamp-column time \
+  --max-age-seconds 120 \
+  --out results/dukascopy_comparison
+```
+
+The baseline and enhanced model are scored on the same matched baskets and chronological folds. This comparison has not been run until real FBS features and downloaded Dukascopy rows are available. A public spot feed cannot substitute for the private master basket outcome labels, and it cannot establish trade-by-trade 9/10 or 10/10 performance by itself.
+
