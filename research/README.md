@@ -122,6 +122,76 @@ No model achieved at least 90% precision on at least 15 development out-of-fold 
 
 The full experiment is in [ITERATION_LOOP_1_REPORT.md](ITERATION_LOOP_1_REPORT.md). The reusable loop is [iterative_model_loop.py](iterative_model_loop.py).
 
+## Five-minute Telegram research alert
+
+This is a **local research alert runner**, not a GitHub Actions bot. GitHub Actions validates the code; it cannot read a private MT5 terminal or local market files. Run the alert process on the Windows VPS/PC where the MT5 exports are written.
+
+### 1. Install and train a local model
+
+From the `research/` directory:
+
+```powershell
+py -m pip install -r requirements-predictor.txt
+
+py goldhunter_predictor.py --flow C:\GoldHunter\FBS_XAUUSD_M1_flow.csv --baskets C:\GoldHunter\MASTER_HISTORY_MAY_NOV_2026.xlsx --out results
+
+py train_alert_model.py --dataset results\features.csv --model-out models\goldhunter_catboost.joblib
+```
+
+The model is retrained on the supplied historical feature dataset. Because November 2026 was part of model comparison, the resulting model is experimental and is not supported as a validated 90% predictor. The raw score displayed in the alert is **not calibrated probability**.
+
+### 2. Supply the live MT5 basket snapshot
+
+The MT5-side exporter must write `open_baskets.json` atomically at least once every 90 seconds. The root format is:
+
+```json
+{
+  "generated_at": "2026-12-08 16:45:00",
+  "baskets": [
+    {
+      "basket_id": "YOUR_REAL_MASTER_BASKET_ID",
+      "direction": "buy",
+      "L1_open_time": "2026-12-08 16:40:00",
+      "is_open": true
+    }
+  ]
+}
+```
+
+Use the example file as a template: [open_baskets.example.json](open_baskets.example.json). `generated_at`, `L1_open_time`, and the M1 CSV times must all use the **same timezone-naive broker/PC clock**. The exporter must set `is_open` from the real master basket state and keep the original basket ID stable across all grid legs.
+
+**Important integration boundary:** the GoldHunter EA source was not available, so this repository does not know how that EA encodes its basket root, magic number, comments, or grid-leg relationship. Do not label each grid position as a separate basket. Before enabling live messages, adapt and verify the exporter against actual FBS master tickets and the historical basket grouping.
+
+### 3. Configure Telegram without committing credentials
+
+Copy `.env.example` to a local `.env` file, or set the environment variables in PowerShell:
+
+```powershell
+$env:TELEGRAM_BOT_TOKEN = "YOUR_NEW_TELEGRAM_BOT_TOKEN"
+$env:TELEGRAM_CHAT_ID = "YOUR_CHAT_ID"
+```
+
+Use a **newly rotated bot token**; the older repository revision contains credentials that should be treated as exposed. Never commit real tokens or session strings.
+
+### 4. Run a dry test first
+
+```powershell
+py goldhunter_alert.py --flow C:\GoldHunter\live_flow.csv --open-baskets C:\GoldHunter\open_baskets.json --model models\goldhunter_catboost.joblib --dry-run
+```
+
+After verifying broker-clock alignment, basket IDs, closed-bar timing and the alert destination, remove `--dry-run` to send Telegram messages. Omit `--once` to poll continuously (15-second interval by default).
+
+### Alert rules
+
+- Checks the basket at entry + five minutes and only while the basket remains open.
+- Uses the last fully closed M1 candle based on the runner's clock, never the unfinished current candle.
+- Rejects M1 flow files older than 120 seconds, MT5 basket snapshots older than 90 seconds, and checkpoints more than two minutes late.
+- Sends one message per basket/checkpoint using a local sent-state file.
+- A message says BLUE WATCH or RED WATCH based on the model's 0.50 class cutoff. This is not a calibrated probability, not a validated 90% signal, and not a trade instruction.
+- Does not open, modify or close orders.
+
+The GitHub branch contains alert code and CI tests, but **end-to-end live alert delivery has not been verified** until the MT5 basket exporter, live flow CSV, rotated Telegram credentials and dry-run are configured on the VPS/PC.
+
 ## Outputs
 
 The script writes:
