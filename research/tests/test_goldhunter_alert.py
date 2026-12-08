@@ -6,9 +6,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+import goldhunter_alert as alert_module
 from goldhunter_alert import (
     make_snapshot, alert_key, format_alert, read_baskets, validate_model_metadata, classify_score,
-    write_mt5_signal_file
+    write_mt5_signal_file, FlowFeatureCache
 )
 from goldhunter_predictor import FEATURES
 
@@ -128,6 +129,22 @@ class GoldHunterAlertTests(unittest.TestCase):
             self.assertIn("checkpoint=5", content)
             self.assertIn("status=EXPERIMENTAL_RESEARCH_ONLY", content)
             self.assertFalse(path.with_suffix(".txt.tmp").exists())
+
+
+    def test_flow_feature_cache_reuses_features_until_file_changes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "flow.csv"
+            path.write_text("time,open,high,low,close,ticks,upticks,downticks,buyflag,sellflag,avg_spread\\n")
+            cache = FlowFeatureCache()
+            sentinel = pd.DataFrame({"dt": [pd.Timestamp("2026-12-08 10:00")]})
+            with unittest.mock.patch.object(alert_module, "calculate_features", return_value=sentinel) as calc:
+                self.assertIs(cache.get(path), sentinel)
+                self.assertIs(cache.get(path), sentinel)
+                self.assertEqual(calc.call_count, 1)
+                with path.open("a") as f:
+                    f.write("2026.12.08 10:00,1,1,1,1,1,1,0,1,1,0.1\\n")
+                self.assertIs(cache.get(path), sentinel)
+                self.assertEqual(calc.call_count, 2)
 
     def test_zero_minute_checkpoint_uses_last_completed_bar(self):
         x, decision, reason = make_snapshot(
