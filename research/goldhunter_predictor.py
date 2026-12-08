@@ -20,7 +20,7 @@ FEATURES = [
     "ema20_50_gap_aligned", "er5", "er10", "er15", "er30", "er35",
     "fudge_line_gap_aligned", "fudge_slope_aligned", "atr14_pct",
     "range5_pct", "range15_pct", "range30_pct", "ticks5_log",
-    "ticks15_log", "imbalance5", "imbalance15", "spread5", "spread_change5"
+    "ticks15_log", "ticks_burst5", "ticks_burst15", "imbalance5", "imbalance15", "spread5", "spread_change5", "spread_relative", "spread_z20", "candle_body_pct_aligned", "close_location_aligned", "wick_rejection_aligned"
 ]
 
 def wilson_interval(successes: int, total: int, z: float = 1.959963984540054):
@@ -80,21 +80,40 @@ def calculate_features(raw: pd.DataFrame) -> pd.DataFrame:
         f["high"] - f["low"], (f["high"] - prev).abs(), (f["low"] - prev).abs()
     ], axis=1).max(axis=1)
     f["atr14_pct"] = true_range.rolling(14).mean() / c
-    f["ticks5_log"] = np.log1p(f["ticks"].rolling(5).sum())
-    f["ticks15_log"] = np.log1p(f["ticks"].rolling(15).sum())
+    candle_range = (f["high"] - f["low"]).replace(0, np.nan)
+    body = f["close"] - f["open"]
+    upper_wick = f["high"] - f[["open", "close"]].max(axis=1)
+    lower_wick = f[["open", "close"]].min(axis=1) - f["low"]
+    f["candle_body_pct"] = body / c
+    f["close_location"] = ((f["close"] - f["low"]) / candle_range) * 2 - 1
+    f["wick_rejection"] = (lower_wick - upper_wick) / candle_range
+    ticks = pd.to_numeric(f["ticks"], errors="coerce").clip(lower=0)
+    f["ticks5_log"] = np.log1p(ticks.rolling(5).sum())
+    f["ticks15_log"] = np.log1p(ticks.rolling(15).sum())
+    baseline_ticks = ticks.rolling(30, min_periods=15).mean()
+    f["ticks_burst5"] = ticks.rolling(5).mean() / baseline_ticks.replace(0, np.nan)
+    f["ticks_burst15"] = ticks.rolling(15).mean() / baseline_ticks.replace(0, np.nan)
     denom = (f["upticks"] + f["downticks"]).replace(0, np.nan)
     imbalance = (f["upticks"] - f["downticks"]) / denom
     f["imbalance5"] = imbalance.rolling(5).mean()
     f["imbalance15"] = imbalance.rolling(15).mean()
-    f["spread5"] = f["avg_spread"].rolling(5).mean()
-    f["spread_change5"] = f["spread5"] - f["avg_spread"].rolling(30).mean()
+    spread = pd.to_numeric(f["avg_spread"], errors="coerce")
+    f["spread5"] = spread.rolling(5).mean()
+    spread_mean20 = spread.rolling(20, min_periods=10).mean()
+    spread_std20 = spread.rolling(20, min_periods=10).std().replace(0, np.nan)
+    f["spread_change5"] = f["spread5"] - spread.rolling(30).mean()
+    f["spread_relative"] = f["spread5"] / spread_mean20.replace(0, np.nan)
+    f["spread_z20"] = ((f["spread5"] - spread_mean20) / spread_std20).fillna(0.0)
     return f
 
-def build_dataset(flow: pd.DataFrame, baskets: pd.DataFrame, minutes: int = 5) -> pd.DataFrame:
+def build_dataset(flow: pd.DataFrame, baskets: pd.DataFrame, minutes: int = 5, event_time_column: str = "L1_open_time") -> pd.DataFrame:
     f = calculate_features(flow)
     b = baskets.copy()
     b["open_dt"] = pd.to_datetime(b["L1_open_time"], errors="coerce")
-    b = b.dropna(subset=["open_dt"])
+    if event_time_column not in b.columns:
+        raise ValueError(f"Missing event-time column: {event_time_column}")
+    b["event_dt"] = pd.to_datetime(b[event_time_column], errors="coerce")
+    b = b.dropna(subset=["open_dt", "event_dt"])
     if b["basket_outcome"].isna().any():
         raise ValueError("Missing basket_outcome labels; cannot train on incomplete labels.")
     if b["direction"].isna().any():
@@ -119,7 +138,7 @@ def build_dataset(flow: pd.DataFrame, baskets: pd.DataFrame, minutes: int = 5) -
     times = f["dt"].to_numpy()
     rows = []
     for r in b.itertuples(index=False):
-        target = pd.Timestamp(r.open_dt + pd.Timedelta(minutes=minutes))
+        target = pd.Timestamp(r.event_dt + pd.Timedelta(minutes=minutes))
         # A prediction at minute five is meaningful only while the basket
         # remains open. This is sample eligibility, never a model feature.
         if r.close_dt <= target:
@@ -136,15 +155,16 @@ def build_dataset(flow: pd.DataFrame, baskets: pd.DataFrame, minutes: int = 5) -
             continue
         direction = 1 if str(r.direction).lower() == "buy" else -1
         row = {
-            "open_dt": r.open_dt, "close_dt": r.close_dt,
-            "month": r.open_dt.strftime("%Y-%m"),
+            "open_dt": r.event_dt, "basket_open_dt": r.open_dt,
+            "close_dt": r.close_dt, "event_time_column": event_time_column,
+            "month": r.event_dt.strftime("%Y-%m"),
             "basket_id": getattr(r, "basket_id", None), "feature_dt": candle["dt"],
             "decision_dt": target, "y": int(r.y)
         }
         directional = [
             "ret5", "ret10", "ret15", "ret30", "ema9_slope5",
             "ema20_slope5", "ema50_slope5", "ema20_50_gap",
-            "fudge_line_gap", "fudge_slope"
+            "fudge_line_gap", "fudge_slope", "candle_body_pct", "close_location", "wick_rejection"
         ]
         for name in directional:
             value = candle[name]
@@ -152,7 +172,7 @@ def build_dataset(flow: pd.DataFrame, baskets: pd.DataFrame, minutes: int = 5) -
         for name in [
             "er5", "er10", "er15", "er30", "er35", "atr14_pct",
             "range5_pct", "range15_pct", "range30_pct", "ticks5_log",
-            "ticks15_log", "imbalance5", "imbalance15", "spread5", "spread_change5"
+            "ticks15_log", "ticks_burst5", "ticks_burst15", "imbalance5", "imbalance15", "spread5", "spread_change5", "spread_relative", "spread_z20"
         ]:
             row[name] = float(candle[name])
         rows.append(row)
@@ -164,9 +184,11 @@ def walk_forward(ds: pd.DataFrame, embargo_minutes: int = 5):
     metrics, permutations, ablations, predictions = [], [], [], []
     groups = {
         "ema_and_fudge": [x for x in FEATURES if x.startswith("ema") or x.startswith("fudge")],
+        "candle_structure": [x for x in FEATURES if x.startswith("candle_") or x.startswith("close_location") or x.startswith("wick_")],
         "price_momentum": [x for x in FEATURES if x.startswith("ret")],
         "efficiency_ratio": [x for x in FEATURES if x.startswith("er")],
         "tick_features": [x for x in FEATURES if x.startswith("ticks") or x.startswith("imbalance")],
+        "spread_liquidity_proxies": [x for x in FEATURES if x.startswith("spread")],
         "volatility": [x for x in FEATURES if x.startswith("atr") or x.startswith("range")],
         "spread": [x for x in FEATURES if x.startswith("spread")]
     }
@@ -175,6 +197,7 @@ def walk_forward(ds: pd.DataFrame, embargo_minutes: int = 5):
         "without_ema_trend": [x for x in FEATURES if x not in groups["ema_and_fudge"]],
         "without_momentum": [x for x in FEATURES if x not in groups["price_momentum"]],
         "without_efficiency_ratio": [x for x in FEATURES if x not in groups["efficiency_ratio"]],
+        "without_candle_structure": [x for x in FEATURES if x not in groups["candle_structure"]],
         "without_tick_features": [x for x in FEATURES if x not in groups["tick_features"]],
         "ema_fudge_only": groups["ema_and_fudge"],
         "momentum_only": groups["price_momentum"],
@@ -230,11 +253,14 @@ def main():
     parser.add_argument("--baskets", required=True)
     parser.add_argument("--out", default="goldhunter_results")
     parser.add_argument("--decision-minutes", type=int, default=5)
+    parser.add_argument("--event-time-column", default="L1_open_time", help="Prediction event timestamp column, e.g. first_grid_time")
     parser.add_argument("--embargo-minutes", type=int, default=5)
     args = parser.parse_args()
+    if args.decision_minutes < 0:
+        raise SystemExit("--decision-minutes must be zero or greater.")
     flow = pd.read_csv(args.flow)
     baskets = pd.read_excel(args.baskets, sheet_name="baskets")
-    dataset = build_dataset(flow, baskets, args.decision_minutes)
+    dataset = build_dataset(flow, baskets, args.decision_minutes, args.event_time_column)
     metrics, permutations, ablations, predictions = walk_forward(dataset, args.embargo_minutes)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

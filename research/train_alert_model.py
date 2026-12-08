@@ -34,13 +34,16 @@ def main():
         "blue_rate": float(d["y"].mean()),
         "max_training_entry_time": d["open_dt"].max().isoformat(),
         "features": FEATURES,
-        "decision_minutes": 5,
+        "event_time_column": str(d["event_time_column"].dropna().iloc[0]) if "event_time_column" in d.columns and d["event_time_column"].nunique() == 1 else None,
+        "decision_minutes": float((pd.to_datetime(d["decision_dt"]) - pd.to_datetime(d["open_dt"])).dt.total_seconds().median() / 60) if "decision_dt" in d.columns and "open_dt" in d.columns else None,
         "raw_score_is_calibrated_probability": False,
         "status": "EXPERIMENTAL_RESEARCH_ONLY",
         "precision_90_validated": False,
         "selection_note": "November 2026 was used during model comparison and is not an untouched holdout.",
         "default_rule": "BLUE if raw score >= 0.5 else RED; WATCH alert only"
     }
+    if metadata["event_time_column"] is None:
+        raise ValueError("Dataset must contain exactly one event_time_column; rebuild it with goldhunter_predictor.py.")
     jp.write_text(json.dumps(metadata, indent=2))
     print(json.dumps(metadata, indent=2))
 

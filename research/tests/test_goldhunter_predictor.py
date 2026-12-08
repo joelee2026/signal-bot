@@ -27,10 +27,18 @@ class GoldHunterPredictorTests(unittest.TestCase):
         return pd.DataFrame([{
             "basket_id": 1,
             "L1_open_time": "2026-06-01 11:50:00",
+            "first_grid_time": "2026-06-01 11:55:00",
             "direction": direction,
             "basket_outcome": outcome,
             "basket_duration_min": 20.0,
         }])
+
+    def test_zero_minute_entry_uses_only_previous_completed_bar(self):
+        dataset = build_dataset(self.synthetic_flow(), self.synthetic_basket(), minutes=0)
+        self.assertEqual(len(dataset), 1)
+        self.assertEqual(dataset.iloc[0]["decision_dt"], pd.Timestamp("2026-06-01 11:50:00"))
+        self.assertEqual(dataset.iloc[0]["feature_dt"], pd.Timestamp("2026-06-01 11:49:00"))
+        self.assertEqual(dataset.iloc[0]["event_time_column"], "L1_open_time")
 
     def test_completed_minute_bar_is_used(self):
         dataset = build_dataset(self.synthetic_flow(), self.synthetic_basket(), minutes=5)
@@ -73,6 +81,22 @@ class GoldHunterPredictorTests(unittest.TestCase):
         self.assertLessEqual(low, 0.66)
         self.assertGreaterEqual(high, 0.66)
 
+    def test_first_grid_event_timestamp_is_used(self):
+        dataset = build_dataset(
+            self.synthetic_flow(), self.synthetic_basket(),
+            minutes=0, event_time_column="first_grid_time"
+        )
+        self.assertEqual(len(dataset), 1)
+        self.assertEqual(dataset.iloc[0]["open_dt"], pd.Timestamp("2026-06-01 11:55:00"))
+        self.assertEqual(dataset.iloc[0]["decision_dt"], pd.Timestamp("2026-06-01 11:55:00"))
+        self.assertEqual(dataset.iloc[0]["feature_dt"], pd.Timestamp("2026-06-01 11:54:00"))
+        self.assertEqual(dataset.iloc[0]["event_time_column"], "first_grid_time")
+
+    def test_candle_tick_and_spread_proxy_features_exist(self):
+        features = calculate_features(self.synthetic_flow())
+        for column in ["candle_body_pct", "close_location", "wick_rejection", "ticks_burst5", "spread_relative"]:
+            self.assertIn(column, features.columns)
+        self.assertTrue(features["close_location"].dropna().between(-1, 1).all())
 
 if __name__ == "__main__":
     unittest.main()

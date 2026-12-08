@@ -122,6 +122,48 @@ No model achieved at least 90% precision on at least 15 development out-of-fold 
 
 The full experiment is in [ITERATION_LOOP_1_REPORT.md](ITERATION_LOOP_1_REPORT.md). The reusable loop is [iterative_model_loop.py](iterative_model_loop.py).
 
+## Feeder-input comparison: before grid vs after first grid
+
+The target remains eventual master basket outcome: BLUE = MASTER_WIN, RED = MASTER_LOSS. Compare two independently trained datasets:
+
+- Before grid: event timestamp = L1_open_time (master initial trade/fire).
+- After first grid: event timestamp = first_grid_time (first additional grid order). The basket must still be open at the selected checkpoint.
+
+Example commands (replace first_grid_time if the workbook uses another exact column name):
+
+```powershell
+py goldhunter_predictor.py --flow C:\GoldHunter\FBS_XAUUSD_M1_flow.csv --baskets C:\GoldHunter\MASTER_HISTORY_MAY_NOV_2026.xlsx --event-time-column L1_open_time --decision-minutes 0 --out results_before_grid
+py goldhunter_predictor.py --flow C:\GoldHunter\FBS_XAUUSD_M1_flow.csv --baskets C:\GoldHunter\MASTER_HISTORY_MAY_NOV_2026.xlsx --event-time-column first_grid_time --decision-minutes 0 --out results_after_first_grid
+```
+
+Feature families: price momentum/trend, candle body/close-location/wick rejection, MT5 tick-activity bursts, uptick/downtick imbalance, volatility/range, and spread/liquidity proxies. These are not true order-book liquidity. The current M1 export has tick counts and average spread, but no verified exchange volume, aggressor-side volume, DOM depth, resting orders or liquidity heatmap. Do not call tick count real traded volume or spread order-book depth.
+
+Run chronological walk-forward and held-out feature-group permutation comparisons separately for each event-time dataset. Report AUC, BLUE/RED precision, recall, coverage and calibration separately for each stage. The winning feeder is the one that improves out-of-sample prediction consistently, not the one with the best in-sample fit. Validate the first-grid timestamp against actual MT5 basket grouping before trusting post-grid results.
+
+## Early-warning forecast ladder (multi-checkpoint)
+
+The current model evaluates a basket at one fixed checkpoint. To forecast earlier, train a separate model at each checkpoint so that minute-1 predictions are not confused with minute-5 predictions. Each model forecasts the eventual master basket outcome (`MASTER_WIN` vs `MASTER_LOSS`), conditional on the basket still being open.
+
+Recommended first experiment: L1 + 0, 1, 2, 3, 5 and 10 minutes. The zero-minute model uses only the last fully completed M1 candle available at L1 open; it never uses a forming candle. Baskets already closed before a checkpoint are excluded.
+
+PowerShell example from `research/`:
+
+```powershell
+$checkpoints = 0,1,2,3,5,10
+foreach ($m in $checkpoints) {
+  py goldhunter_predictor.py --flow C:\GoldHunter\FBS_XAUUSD_M1_flow.csv --baskets C:\GoldHunter\MASTER_HISTORY_MAY_NOV_2026.xlsx --decision-minutes $m --out "results_m$m"
+  py train_alert_model.py --dataset "results_m$m\features.csv" --model-out "models\goldhunter_m$m.joblib" --metadata-out "models\goldhunter_m$m.metadata.json"
+}
+```
+
+Run one live alert process per checkpoint, each with its matching model and a separate sent-state file. Example for the one-minute forecast:
+
+```powershell
+py goldhunter_alert.py --flow C:\GoldHunter\live_flow.csv --open-baskets C:\GoldHunter\open_baskets.json --model models\goldhunter_m1.joblib --decision-minutes 1 --sent-state state_m1.json --dry-run
+```
+
+Repeat for the other checkpoints, changing both model and `--decision-minutes`. A model/checkpoint mismatch is invalid. The live runner accepts a zero-minute checkpoint. This produces a sequence of forecasts as the basket develops; it does not predict an exact future price path or guarantee a reversal. Validate each checkpoint separately on new forward paper data before any EA action.
+
 ## Five-minute Telegram research alert
 
 This is a **local research alert runner**, not a GitHub Actions bot. GitHub Actions validates the code; it cannot read a private MT5 terminal or local market files. Run the alert process on the Windows VPS/PC where the MT5 exports are written.
@@ -211,3 +253,83 @@ The script writes:
 - Before EA integration, calibrate scores using training data only, derive a fixed threshold from training only, estimate dependence-aware uncertainty, include actual spread/slippage/commission, and test on later labels.
 
 I’m not a financial advisor. Do not use this research result alone to authorize live trading.
+
+
+## External feeder adapter (experimental)
+
+The optional `external_feeder.py` adapter performs a backward as-of join from predictor decision timestamps to pre-aggregated external market snapshots. It never selects a snapshot later than the decision time, and its default maximum age is 120 seconds. Missing or stale observations remain missing; they are not replaced with fabricated zero volume or liquidity.
+
+Example:
+```bash
+python external_feeder.py --decisions features.csv --feeder gc_snapshots.csv --source gc --timestamp-column time --max-age-seconds 120 --out features_with_gc.csv
+```
+
+Accepted timestamped input fields:
+- Dukascopy: `quote_count`, `spread`, `mid_return_1m`, `mid_range_1m`, `indicative_volume`, `quote_rate`. These are quote/activity indicators; `indicative_volume` is not consolidated exchange aggressor volume.
+- COMEX GC: `trade_count`, `trade_volume`, `buy_volume`, `sell_volume`, `delta`, `bid_depth`, `ask_depth`, `microprice`, `book_spread`. Only populate trade-side and depth fields from a source that actually provides exchange trade and order-book data.
+
+The adapter is intentionally separate from model training. Do not interpret the joined CSV as evidence of predictive uplift. Compare FBS-only and FBS-plus-feeder models on identical chronological folds and eligible baskets before considering the feeder useful.
+
+
+## Independent XAUUSD market feed (Dukascopy)
+
+An optional independent spot-gold quote feed can be downloaded for matched research against FBS. The downloader is `download_xauusd_dukascopy.py`; it requests finished M1 BID and ASK candle files, pairs matching UTC minute timestamps, and writes bid/ask OHLC, mid OHLC, close spread and tick-activity volume.
+
+Install requirements from this directory, then run:
+
+```bash
+python download_xauusd_dukascopy.py \
+  --start 2026-05-01 \
+  --end 2026-12-01 \
+  --out data/dukascopy_xauusd_m1.csv
+```
+
+The end date is exclusive. The raw CSV is local research data and should not be committed to GitHub. The public downloader rate-limits requests with a pause and retries transient failures. Missing hours/minutes are not filled with fabricated prices.
+
+**Feed interpretation:** Dukascopy XAUUSD is an independent OTC/CFD quote source, not the user's FBS execution feed and not centralized COMEX futures data. BID/ASK spread and tick volume are quote/activity measures; tick volume is not consolidated traded volume or verified aggressor-side buy/sell flow. Use it as an independent price/quote-activity confirmation only.
+
+Before merging with FBS features, normalize source timestamps to UTC and verify the FBS export timezone using known matching bars. Convert explicitly; do not simply relabel timezone-naive broker times as UTC. For each basket prediction, use only the latest fully completed Dukascopy M1 candle whose close time is at or before the decision timestamp. Any as-of join must be backward-only; never use a later candle.
+
+The existing `compare_external_feeders.py` expects pre-aggregated timestamped feeder columns such as `quote_count`, `spread`, `mid_return_1m`, `mid_range_1m`, `indicative_volume`, and `quote_rate`. Convert the downloaded M1 feed into those columns using a separate causal aggregation step, then run:
+
+```bash
+python compare_external_feeders.py \
+  --features results/features.csv \
+  --dukascopy data/dukascopy_snapshots.csv \
+  --timestamp-column time \
+  --max-age-seconds 120 \
+  --out results/dukascopy_comparison
+```
+
+The baseline and enhanced model are scored on the same matched baskets and chronological folds. This comparison has not been run until real FBS features and downloaded Dukascopy rows are available. A public spot feed cannot substitute for the private master basket outcome labels, and it cannot establish trade-by-trade 9/10 or 10/10 performance by itself.
+
+
+
+## FBS MT5 history reconstruction — grid-linked baskets
+
+Use `reconstruct_fbs_baskets.py` to rebuild parent/grid groups from an FBS MT5 Trade History workbook. It reads the Positions and Orders sections, recognizes only exact order comments of the form `grid_<parent_ticket>`, and verifies that both the parent and child tickets exist in the XAUUSD Positions section.
+
+Example:
+
+```powershell
+py reconstruct_fbs_baskets.py --report "ReportHistory.xlsx" --out "reconstructed_baskets.xlsx"
+```
+
+The output workbook contains:
+- `baskets`: non-flat, grid-linked baskets in the schema consumed by `goldhunter_predictor.py`, including `L1_open_time`, `first_grid_time`, `L1_close_time`, `basket_duration_min`, `direction`, and `basket_outcome`.
+- `linked_basket_audit`: all reconstructed grid-linked baskets, including any flat outcomes.
+- `unlinked_positions`: positions with no verified grid relationship.
+- `summary`: reconstruction counts.
+
+**Validation on the supplied FBS report (May 2026–7 December 2026):** 10,074 XAUUSD positions and 20,150 XAUUSD orders parsed; 4,836 grid child tickets were linked to 4,473 distinct parent tickets. All 4,473 parents and all 4,836 child tickets were present in Positions; there were no missing parent references or malformed `grid_` comments. This produced 4,473 grid-linked baskets covering 9,309 positions, plus 765 unlinked positions. Aggregated net outcome (position profit + swap + commission) was 431 MASTER_WIN and 4,042 MASTER_LOSS, with no zero-net baskets in this report.
+
+**Scope warning:** the workbook does not expose the GoldHunter EA magic number. The explicit `grid_<parent_ticket>` relationships are verified from the report, but the report alone cannot prove that every unlinked single position belongs to GoldHunter. The model-ready `baskets` sheet therefore contains only grid-linked groups. This is a selected sample of baskets that had at least one grid leg, not a representative sample of all GoldHunter baskets. Do not compare its raw win rate directly with the previous 4,773-basket dataset or claim the new labels are fully reconciled until the magic number and basket inclusion rules are confirmed. The reported counts are a local validation of the supplied workbook; rerun the script on the exact report used for any future experiment.
+
+
+## Low-latency alert runtime
+
+The alert runner now keeps the trained model loaded in memory and caches the calculated M1 feature frame. It checks the flow file signature (modification time and size) and recalculates features only after the input file changes, rather than rereading and recalculating the full history on every polling cycle. Default Python polling is 1 second; the MT5 signal bridge also polls every 1 second. This reduces repeated work and file-to-alert polling delay, but actual end-to-end latency still depends on MT5 file publication, VPS scheduling, Telegram/network delivery and the age of the latest completed M1 candle.
+
+The cache is invalidated when the file's modification time or size changes. The runner continues to fail closed on stale basket snapshots, stale M1 data, unfinished candles, missing features and checkpoint/model metadata mismatches. Use a compact append-only live M1 file on the VPS rather than repeatedly rewriting a large historical archive. A fresh candle is incorporated as soon as the feed file changes.
+
+Latency is not prediction accuracy. Do not reduce freshness checks or use a forming candle to make alerts appear faster. Do not enable execution from this research alert bridge.
