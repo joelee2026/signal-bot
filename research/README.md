@@ -303,3 +303,24 @@ python compare_external_feeders.py \
 
 The baseline and enhanced model are scored on the same matched baskets and chronological folds. This comparison has not been run until real FBS features and downloaded Dukascopy rows are available. A public spot feed cannot substitute for the private master basket outcome labels, and it cannot establish trade-by-trade 9/10 or 10/10 performance by itself.
 
+
+
+## FBS MT5 history reconstruction — grid-linked baskets
+
+Use `reconstruct_fbs_baskets.py` to rebuild parent/grid groups from an FBS MT5 Trade History workbook. It reads the Positions and Orders sections, recognizes only exact order comments of the form `grid_<parent_ticket>`, and verifies that both the parent and child tickets exist in the XAUUSD Positions section.
+
+Example:
+
+```powershell
+py reconstruct_fbs_baskets.py --report "ReportHistory.xlsx" --out "reconstructed_baskets.xlsx"
+```
+
+The output workbook contains:
+- `baskets`: non-flat, grid-linked baskets in the schema consumed by `goldhunter_predictor.py`, including `L1_open_time`, `first_grid_time`, `L1_close_time`, `basket_duration_min`, `direction`, and `basket_outcome`.
+- `linked_basket_audit`: all reconstructed grid-linked baskets, including any flat outcomes.
+- `unlinked_positions`: positions with no verified grid relationship.
+- `summary`: reconstruction counts.
+
+**Validation on the supplied FBS report (May 2026–7 December 2026):** 10,074 XAUUSD positions and 20,150 XAUUSD orders parsed; 4,836 grid child tickets were linked to 4,473 distinct parent tickets. All 4,473 parents and all 4,836 child tickets were present in Positions; there were no missing parent references or malformed `grid_` comments. This produced 4,473 grid-linked baskets covering 9,309 positions, plus 765 unlinked positions. Aggregated net outcome (position profit + swap + commission) was 431 MASTER_WIN and 4,042 MASTER_LOSS, with no zero-net baskets in this report.
+
+**Scope warning:** the workbook does not expose the GoldHunter EA magic number. The explicit `grid_<parent_ticket>` relationships are verified from the report, but the report alone cannot prove that every unlinked single position belongs to GoldHunter. The model-ready `baskets` sheet therefore contains only grid-linked groups. This is a selected sample of baskets that had at least one grid leg, not a representative sample of all GoldHunter baskets. Do not compare its raw win rate directly with the previous 4,773-basket dataset or claim the new labels are fully reconciled until the magic number and basket inclusion rules are confirmed. The reported counts are a local validation of the supplied workbook; rerun the script on the exact report used for any future experiment.
