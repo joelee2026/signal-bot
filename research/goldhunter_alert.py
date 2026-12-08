@@ -125,7 +125,7 @@ def format_alert(basket, decision, blue_score, blue_threshold=0.5, red_threshold
         f"Decision time: {decision:%Y-%m-%d %H:%M:%S}\n"
         f"Raw BLUE ranking score: {blue_score:.4f}\n"
         f"RED threshold: {red_threshold:.4f} | BLUE threshold: {blue_threshold:.4f}\n\n"
-        "Research alert only. Score is not calibrated probability and is not a validated 90% signal. "
+        "Research alert only. Score is not calibrated probability and is not a 90% signal; it is not validated. "
         "No order is placed or recommended."
     )
 
