@@ -133,12 +133,15 @@ def run_once(args):
         score = float(model.predict_proba(snapshot[FEATURES])[:, 1][0])
         message = format_alert(basket, decision, score)
         print(message, "\n" + "-" * 40)
-        if not args.dry_run:
-            send_telegram(message, os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("TELEGRAM_CHAT_ID"))
+        if args.dry_run:
+            # Dry-run previews must not mark alerts as already delivered.
+            new_count += 1
+            continue
+        send_telegram(message, os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("TELEGRAM_CHAT_ID"))
         sent.add(key)
-        new_count += 1
-    if new_count:
+        # Persist after each successful send so a later failure cannot replay it.
         save_state(args.sent_state, sent)
+        new_count += 1
     return new_count
 
 
