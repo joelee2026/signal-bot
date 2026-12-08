@@ -1,0 +1,37 @@
+name: GoldHunter research checks
+
+on:
+  push:
+    branches:
+      - research/goldhunter-blue-red-predictor
+    paths:
+      - "research/**"
+      - ".github/workflows/goldhunter-research.yml"
+  pull_request:
+    paths:
+      - "research/**"
+      - ".github/workflows/goldhunter-research.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  predictor-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: research
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: research/requirements-predictor.txt
+      - name: Install research dependencies
+        run: python -m pip install -r requirements-predictor.txt
+      - name: Compile predictor
+        run: python -m py_compile goldhunter_predictor.py
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
