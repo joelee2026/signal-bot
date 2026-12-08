@@ -27,6 +27,7 @@ class GoldHunterPredictorTests(unittest.TestCase):
         return pd.DataFrame([{
             "basket_id": 1,
             "L1_open_time": "2026-06-01 11:50:00",
+            "first_grid_time": "2026-06-01 11:55:00",
             "direction": direction,
             "basket_outcome": outcome,
             "basket_duration_min": 20.0,
@@ -72,6 +73,17 @@ class GoldHunterPredictorTests(unittest.TestCase):
         low, high = wilson_interval(66, 100)
         self.assertLessEqual(low, 0.66)
         self.assertGreaterEqual(high, 0.66)
+
+    def test_first_grid_event_timestamp_is_used(self):
+        dataset = build_dataset(
+            self.synthetic_flow(), self.synthetic_basket(),
+            minutes=0, event_time_column="first_grid_time"
+        )
+        self.assertEqual(len(dataset), 1)
+        self.assertEqual(dataset.iloc[0]["open_dt"], pd.Timestamp("2026-06-01 11:55:00"))
+        self.assertEqual(dataset.iloc[0]["decision_dt"], pd.Timestamp("2026-06-01 11:55:00"))
+        self.assertEqual(dataset.iloc[0]["feature_dt"], pd.Timestamp("2026-06-01 11:54:00"))
+        self.assertEqual(dataset.iloc[0]["event_time_column"], "first_grid_time")
 
 
 if __name__ == "__main__":
