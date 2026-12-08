@@ -15,7 +15,7 @@ class MasterExportAdapterTests(unittest.TestCase):
 
     def test_reconstructs_root_and_grid_child_from_comment_export(self):
         path = self.write_csv(
-            "SNAPSHOT;1796751885;2\n"
+            "SNAPSHOT;1796751885;2;1796751885\n"
             "2200903951;9001;XAUUSD;1;0.02000000;3779.14000000;1982;1796751780;;0;0;2200903951\n"
             "2200904499;9002;XAUUSD;1;0.02000000;3780.79000000;1982;1796751786;grid_2200903951;1;2200903951;2200903951\n"
         )
@@ -30,14 +30,14 @@ class MasterExportAdapterTests(unittest.TestCase):
 
     def test_fails_closed_if_grid_parent_is_missing(self):
         path = self.write_csv(
-            "SNAPSHOT;1796751885;1\n"
+            "SNAPSHOT;1796751885;1;1796751885\n"
             "2200904499;9002;XAUUSD;1;0.02000000;3780.79000000;1982;1796751786;grid_2200903951;1;2200903951;2200903951\n"
         )
         with self.assertRaisesRegex(ValueError, "parent 2200903951"):
             parse_snapshot(path)
 
     def test_rejects_snapshot_count_mismatch(self):
-        path = self.write_csv("SNAPSHOT;1796751885;2\n")
+        path = self.write_csv("SNAPSHOT;1796751885;2;1796751885\n")
         with self.assertRaisesRegex(ValueError, "count mismatch"):
             parse_snapshot(path)
 
