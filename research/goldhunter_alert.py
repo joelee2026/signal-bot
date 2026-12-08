@@ -318,7 +318,7 @@ def main():
         args.metadata = str(Path(args.model).with_suffix(".metadata.json"))
     if (args.decision_minutes < 0 or args.poll_seconds < 0.2 or args.max_lateness_minutes < 0
             or args.max_flow_lag_seconds < 1 or not (0 <= args.red_threshold <= args.blue_threshold <= 1)):
-        raise SystemExit("Require decision-minutes >= 0, poll-seconds >= 0.2/max-flow-lag > 0, max-lateness >= 0, and 0 <= RED threshold <= BLUE threshold <= 1.")
+        raise SystemExit("Require decision-minutes >= 0, poll-seconds >= 0.2 and max-flow-lag > 0, max-lateness >= 0, and 0 <= RED threshold <= BLUE threshold <= 1.")
     print("GoldHunter research alert running; no orders will be placed.")
     model = load_checked_model(args.model, args.metadata, args.decision_minutes, args.event_time_column)
     feature_cache = FlowFeatureCache()
