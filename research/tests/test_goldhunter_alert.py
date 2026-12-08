@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 from goldhunter_alert import (
-    make_snapshot, alert_key, format_alert, read_baskets
+    make_snapshot, alert_key, format_alert, read_baskets, validate_model_metadata
 )
 from goldhunter_predictor import FEATURES
 
@@ -75,6 +75,29 @@ class GoldHunterAlertTests(unittest.TestCase):
             self.assertEqual(rows[0]["basket_id"], "GH-1")
             with self.assertRaises(ValueError):
                 read_baskets(path, now=pd.Timestamp("2026-12-08 10:10:00"))
+
+    def test_model_metadata_rejects_wrong_checkpoint(self):
+        metadata = {
+            "decision_minutes": 5, "event_time_column": "L1_open_time",
+            "features": FEATURES, "status": "EXPERIMENTAL_RESEARCH_ONLY"
+        }
+        with self.assertRaisesRegex(ValueError, "Checkpoint mismatch"):
+            validate_model_metadata(metadata, 0, "L1_open_time")
+
+    def test_model_metadata_rejects_wrong_event_timestamp(self):
+        metadata = {
+            "decision_minutes": 0, "event_time_column": "first_grid_time",
+            "features": FEATURES, "status": "EXPERIMENTAL_RESEARCH_ONLY"
+        }
+        with self.assertRaisesRegex(ValueError, "Event timestamp mismatch"):
+            validate_model_metadata(metadata, 0, "L1_open_time")
+
+    def test_model_metadata_accepts_matching_checkpoint(self):
+        metadata = {
+            "decision_minutes": 0, "event_time_column": "L1_open_time",
+            "features": FEATURES, "status": "EXPERIMENTAL_RESEARCH_ONLY"
+        }
+        validate_model_metadata(metadata, 0, "L1_open_time")
 
     def test_zero_minute_checkpoint_uses_last_completed_bar(self):
         x, decision, reason = make_snapshot(
