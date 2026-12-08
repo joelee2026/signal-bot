@@ -8,7 +8,7 @@
 #property description "GoldHunter BLUE/RED/SKIP research alert bridge. No auto trading."
 
 input string InpSignalFile       = "goldhunter_signal.txt"; // MQL5/Files
-input int    InpPollSeconds      = 2;
+input int    InpPollSeconds      = 1;
 input bool   InpPopupAlert       = true;
 input bool   InpPushNotification = false; // configure MT5 Notifications first
 input bool   InpSoundAlert       = true;
