@@ -3,11 +3,17 @@
 from __future__ import annotations
 import argparse
 from pathlib import Path
+import sys
 import json
 import joblib
 import numpy as np
 import pandas as pd
-from sklearn.metrics import accuracy_score, confusion_matrix, classification_report
+from sklearn.metrics import confusion_matrix, classification_report
+
+# Prefer the current 32-feature predictor in the project root. The research/ copy
+# may be an older 25-feature revision and must not be used for this frozen model.
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
 import goldhunter_predictor as gh
 
 DIRECTIONAL = [
@@ -113,10 +119,15 @@ def main():
 
     out = pd.DataFrame(rows)
     out.to_csv(a.out, index=False)
+    eligible = out[out["reason"] != "basket_closed_by_checkpoint"].copy()
+    covered = eligible[~eligible["reason"].isin(["no_completed_bar", "stale_or_missing_m1"])].copy()
     valid = out[out["prediction"].isin(["BLUE", "RED"])].copy()
     valid["correct"] = valid["prediction"] == valid["actual"]
     print(f"Saved: {Path(a.out).resolve()}")
     print(f"Total baskets: {len(out)}")
+    print(f"Closed by L1+{a.decision_minutes}m checkpoint (not eligible): {(out['reason']=='basket_closed_by_checkpoint').sum()}")
+    print(f"Eligible at checkpoint: {len(eligible)}")
+    print(f"Eligible with usable feed/bar: {len(covered)}")
     print(f"Predicted: {len(valid)} | SKIP: {len(out)-len(valid)}")
     if len(valid):
         print(f"Accuracy on issued predictions: {valid['correct'].mean():.1%} ({int(valid['correct'].sum())}/{len(valid)})")
