@@ -62,14 +62,17 @@ def main():
 
     model = joblib.load(a.model)
     metadata_path = Path(a.model).with_suffix(".metadata.json")
-    metadata = json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path.exists() else None
-    if metadata is not None:
-        if int(float(metadata.get("decision_minutes", -1))) != a.decision_minutes:
-            raise ValueError(f"Checkpoint mismatch: model metadata says L1+{metadata.get('decision_minutes')}m, replay requested L1+{a.decision_minutes}m.")
-        if metadata.get("event_time_column") != "L1_open_time":
-            raise ValueError(f"Event-time mismatch: model was trained on {metadata.get('event_time_column')}, but this replay file only supplies L1_open_time. Refusing invalid comparison.")
-        if metadata.get("classes") != {"0": "RED", "1": "BLUE"}:
-            raise ValueError(f"Unexpected class mapping in model metadata: {metadata.get('classes')}")
+    if not metadata_path.exists():
+        raise FileNotFoundError(f"Required model metadata is missing: {metadata_path}. Refusing to score an unverified model.")
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    if int(float(metadata.get("decision_minutes", -1))) != a.decision_minutes:
+        raise ValueError(f"Checkpoint mismatch: model metadata says L1+{metadata.get('decision_minutes')}m, replay requested L1+{a.decision_minutes}m.")
+    if metadata.get("event_time_column") != "L1_open_time":
+        raise ValueError(f"Event-time mismatch: model was trained on {metadata.get('event_time_column')}, but this replay file only supplies L1_open_time. Refusing invalid comparison.")
+    if metadata.get("features") != list(gh.FEATURES):
+        raise ValueError("Model metadata feature list does not exactly match the local 32-feature predictor.")
+    if metadata.get("classes") != {"0": "RED", "1": "BLUE"}:
+        raise ValueError(f"Unexpected class mapping in model metadata: {metadata.get('classes')}")
     if list(getattr(model, "classes_", [])) != [0, 1]:
         raise ValueError(f"Unexpected model class order: {getattr(model, 'classes_', None)}; expected [0=RED, 1=BLUE].")
     features = list(getattr(model, "feature_names_in_", gh.FEATURES))
