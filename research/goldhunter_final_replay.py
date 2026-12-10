@@ -61,6 +61,17 @@ def main():
     a = p.parse_args()
 
     model = joblib.load(a.model)
+    metadata_path = Path(a.model).with_suffix(".metadata.json")
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path.exists() else None
+    if metadata is not None:
+        if int(float(metadata.get("decision_minutes", -1))) != a.decision_minutes:
+            raise ValueError(f"Checkpoint mismatch: model metadata says L1+{metadata.get('decision_minutes')}m, replay requested L1+{a.decision_minutes}m.")
+        if metadata.get("event_time_column") != "L1_open_time":
+            raise ValueError(f"Event-time mismatch: model was trained on {metadata.get('event_time_column')}, but this replay file only supplies L1_open_time. Refusing invalid comparison.")
+        if metadata.get("classes") != {"0": "RED", "1": "BLUE"}:
+            raise ValueError(f"Unexpected class mapping in model metadata: {metadata.get('classes')}")
+    if list(getattr(model, "classes_", [])) != [0, 1]:
+        raise ValueError(f"Unexpected model class order: {getattr(model, 'classes_', None)}; expected [0=RED, 1=BLUE].")
     features = list(getattr(model, "feature_names_in_", gh.FEATURES))
     if len(features) != 32 or features != list(gh.FEATURES):
         raise ValueError("Model feature schema does not exactly match local goldhunter_predictor.FEATURES. Refusing to score.")
@@ -122,7 +133,7 @@ def main():
         score = float(model.predict_proba(x)[:, 1][0])
         if score >= a.blue_threshold:
             pred = "BLUE"
-        elif score <= 1.0 - a.red_threshold:
+        elif score <= a.red_threshold:
             pred = "RED"
         else:
             pred = "SKIP"
@@ -143,6 +154,12 @@ def main():
     print(f"Eligible at checkpoint: {len(eligible)}")
     print(f"Eligible with usable feed/bar: {len(covered)}")
     print(f"Predicted: {len(valid)} | SKIP: {len(out)-len(valid)}")
+    if len(valid):
+        print("Prediction distribution:", valid["prediction"].value_counts().to_dict())
+        print("Actual distribution:", valid["actual"].value_counts().to_dict())
+        print("Score range:", f"{valid['blue_score'].min():.6f} -> {valid['blue_score'].max():.6f}")
+    print("All scored rows (basket, actual, prediction, BLUE score):")
+    print(out.loc[out["blue_score"].notna(), ["basket_id", "actual", "prediction", "blue_score"]].to_string(index=False))
     if len(valid):
         print(f"Accuracy on issued predictions: {valid['correct'].mean():.1%} ({int(valid['correct'].sum())}/{len(valid)})")
         print(f"BLUE precision: {(valid.loc[valid.prediction=='BLUE','actual']=='BLUE').mean() if (valid.prediction=='BLUE').any() else float('nan'):.1%}")
