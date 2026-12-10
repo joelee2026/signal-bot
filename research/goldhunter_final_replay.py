@@ -41,7 +41,12 @@ def load_flow(path):
     raw["time"] = pd.to_datetime(raw["time"], utc=True, errors="coerce")
     f = gh.calculate_features(raw)
     f["dt"] = pd.to_datetime(f["dt"], utc=True, errors="coerce")
-    f = f.dropna(subset=["dt"]).sort_values("dt").reset_index(drop=True)
+    f = f.dropna(subset=["dt"]).sort_values("dt").drop_duplicates("dt").reset_index(drop=True)
+    if f.empty:
+        raise ValueError("No valid M1 timestamps after feature calculation.")
+    # Keep timestamp search on a sorted UTC DatetimeIndex; avoid integer-array
+    # search against a potentially mismatched timezone representation.
+    f = f.set_index("dt", drop=False)
     return f
 
 def main():
@@ -68,7 +73,8 @@ def main():
     b["open_dt"] = pd.to_datetime(b["L1_open_time"], utc=True, errors="coerce")
     b["close_dt"] = pd.to_datetime(b["L1_close_time"], utc=True, errors="coerce")
     b = b.dropna(subset=["open_dt", "close_dt"]).copy()
-    f_ns = f["dt"].astype("int64").to_numpy()
+    f_times = f.index
+    print(f"Feed rows after feature calculation: {len(f)} | {f_times.min()} -> {f_times.max()}")
     rows = []
     for r in b.itertuples(index=False):
         decision = r.open_dt + pd.Timedelta(minutes=a.decision_minutes)
@@ -78,7 +84,7 @@ def main():
                          "reason": "basket_closed_by_checkpoint"})
             continue
         cutoff = decision - pd.Timedelta(minutes=1)
-        j = np.searchsorted(f_ns, cutoff.value, side="right") - 1
+        j = int(f_times.searchsorted(cutoff, side="right")) - 1
         if j < 0:
             rows.append({"basket_id": str(r.basket_id), "decision_utc": decision.isoformat(),
                          "actual": r.basket_outcome, "prediction": "SKIP", "reason": "no_completed_bar"})
