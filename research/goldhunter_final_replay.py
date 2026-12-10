@@ -75,6 +75,14 @@ def main():
     b = b.dropna(subset=["open_dt", "close_dt"]).copy()
     f_times = f.index
     print(f"Feed rows after feature calculation: {len(f)} | {f_times.min()} -> {f_times.max()}")
+    def normalize_outcome(value):
+        value = str(value).strip().upper()
+        mapping = {
+            "MASTER_WIN": "BLUE", "WIN": "BLUE", "BLUE": "BLUE",
+            "MASTER_LOSS": "RED", "LOSS": "RED", "RED": "RED",
+        }
+        return mapping.get(value, value)
+
     rows = []
     for r in b.itertuples(index=False):
         decision = r.open_dt + pd.Timedelta(minutes=a.decision_minutes)
@@ -120,7 +128,7 @@ def main():
             pred = "SKIP"
         rows.append({"basket_id": str(r.basket_id), "decision_utc": decision.isoformat(),
                      "feature_bar_utc": candle["dt"].isoformat(), "direction": direction,
-                     "blue_score": score, "actual": str(r.basket_outcome).replace("MASTER_", ""),
+                     "blue_score": score, "actual": normalize_outcome(r.basket_outcome),
                      "prediction": pred, "reason": ""})
 
     out = pd.DataFrame(rows)
@@ -139,9 +147,14 @@ def main():
         print(f"Accuracy on issued predictions: {valid['correct'].mean():.1%} ({int(valid['correct'].sum())}/{len(valid)})")
         print(f"BLUE precision: {(valid.loc[valid.prediction=='BLUE','actual']=='BLUE').mean() if (valid.prediction=='BLUE').any() else float('nan'):.1%}")
         print(f"RED precision: {(valid.loc[valid.prediction=='RED','actual']=='RED').mean() if (valid.prediction=='RED').any() else float('nan'):.1%}")
+        print("Actual labels:", valid["actual"].value_counts(dropna=False).to_dict())
+        print("Prediction labels:", valid["prediction"].value_counts(dropna=False).to_dict())
         print("Confusion matrix [actual BLUE, RED] x [predicted BLUE, RED]:")
-        print(confusion_matrix(valid["actual"], valid["prediction"], labels=["BLUE","RED"]))
-        print(classification_report(valid["actual"], valid["prediction"], labels=["BLUE","RED"], zero_division=0))
+        if valid["actual"].isin(["BLUE", "RED"]).any():
+            print(confusion_matrix(valid["actual"], valid["prediction"], labels=["BLUE","RED"]))
+            print(classification_report(valid["actual"], valid["prediction"], labels=["BLUE","RED"], zero_division=0))
+        else:
+            print("ERROR: replay outcome labels are not BLUE/RED; inspect source basket_outcome values.")
     print("SKIP reasons:")
     print(out.loc[out.prediction=="SKIP","reason"].value_counts().to_string())
 
