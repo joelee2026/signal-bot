@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Frozen-model forward replay for GoldHunter BLUE/RED. No training or order execution."""
+from __future__ import annotations
+import argparse
+from pathlib import Path
+import json
+import joblib
+import numpy as np
+import pandas as pd
+from sklearn.metrics import accuracy_score, confusion_matrix, classification_report
+import goldhunter_predictor as gh
+
+DIRECTIONAL = [
+    "ret5", "ret10", "ret15", "ret30", "ema9_slope5", "ema20_slope5",
+    "ema50_slope5", "ema20_50_gap", "fudge_line_gap", "fudge_slope",
+    "candle_body_pct", "close_location", "wick_rejection",
+]
+NON_DIRECTIONAL = [
+    "er5", "er10", "er15", "er30", "er35", "atr14_pct",
+    "range5_pct", "range15_pct", "range30_pct", "ticks5_log",
+    "ticks15_log", "ticks_burst5", "ticks_burst15", "imbalance5",
+    "imbalance15", "spread5", "spread_change5", "spread_relative", "spread_z20",
+]
+
+def load_flow(path):
+    raw = pd.read_csv(path)
+    if "time" not in raw and "time_utc" in raw:
+        raw = raw.rename(columns={"time_utc": "time"})
+    required = ["time", "open", "high", "low", "close", "ticks",
+                "upticks", "downticks", "avg_spread"]
+    missing = [c for c in required if c not in raw.columns]
+    if missing:
+        raise ValueError(f"M1 CSV missing required columns: {missing}. Found: {raw.columns.tolist()}")
+    # Normalize timestamps to UTC before feature calculation.
+    raw["time"] = pd.to_datetime(raw["time"], utc=True, errors="coerce")
+    f = gh.calculate_features(raw)
+    f["dt"] = pd.to_datetime(f["dt"], utc=True, errors="coerce")
+    f = f.dropna(subset=["dt"]).sort_values("dt").reset_index(drop=True)
+    return f
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--flow", required=True)
+    p.add_argument("--baskets", required=True)
+    p.add_argument("--model", required=True)
+    p.add_argument("--out", default="dec9_dec10_predictions.csv")
+    p.add_argument("--decision-minutes", type=int, default=5)
+    p.add_argument("--blue-threshold", type=float, default=0.50)
+    p.add_argument("--red-threshold", type=float, default=0.50)
+    a = p.parse_args()
+
+    model = joblib.load(a.model)
+    features = list(getattr(model, "feature_names_in_", gh.FEATURES))
+    if len(features) != 32 or features != list(gh.FEATURES):
+        raise ValueError("Model feature schema does not exactly match local goldhunter_predictor.FEATURES. Refusing to score.")
+    f = load_flow(a.flow)
+    b = pd.read_csv(a.baskets)
+    required = ["basket_id", "L1_open_time", "L1_close_time", "direction", "basket_outcome"]
+    missing = [c for c in required if c not in b.columns]
+    if missing:
+        raise ValueError(f"Basket replay file missing columns: {missing}")
+    b["open_dt"] = pd.to_datetime(b["L1_open_time"], utc=True, errors="coerce")
+    b["close_dt"] = pd.to_datetime(b["L1_close_time"], utc=True, errors="coerce")
+    b = b.dropna(subset=["open_dt", "close_dt"]).copy()
+    f_ns = f["dt"].astype("int64").to_numpy()
+    rows = []
+    for r in b.itertuples(index=False):
+        decision = r.open_dt + pd.Timedelta(minutes=a.decision_minutes)
+        if r.close_dt <= decision:
+            rows.append({"basket_id": str(r.basket_id), "decision_utc": decision.isoformat(),
+                         "actual": r.basket_outcome, "prediction": "SKIP",
+                         "reason": "basket_closed_by_checkpoint"})
+            continue
+        cutoff = decision - pd.Timedelta(minutes=1)
+        j = np.searchsorted(f_ns, cutoff.value, side="right") - 1
+        if j < 0:
+            rows.append({"basket_id": str(r.basket_id), "decision_utc": decision.isoformat(),
+                         "actual": r.basket_outcome, "prediction": "SKIP", "reason": "no_completed_bar"})
+            continue
+        candle = f.iloc[j]
+        age = decision - (candle["dt"] + pd.Timedelta(minutes=1))
+        if age < pd.Timedelta(0) or age > pd.Timedelta(minutes=2):
+            rows.append({"basket_id": str(r.basket_id), "decision_utc": decision.isoformat(),
+                         "actual": r.basket_outcome, "prediction": "SKIP", "reason": "stale_or_missing_m1"})
+            continue
+        direction = str(r.direction).strip().lower()
+        if direction not in ("buy", "sell"):
+            rows.append({"basket_id": str(r.basket_id), "decision_utc": decision.isoformat(),
+                         "actual": r.basket_outcome, "prediction": "SKIP", "reason": "invalid_direction"})
+            continue
+        sign = 1 if direction == "buy" else -1
+        xrow = {}
+        for name in DIRECTIONAL:
+            xrow[name + "_aligned"] = float(candle[name]) * sign
+        for name in NON_DIRECTIONAL:
+            xrow[name] = float(candle[name])
+        x = pd.DataFrame([xrow], columns=features).replace([np.inf, -np.inf], np.nan)
+        if x.isna().any(axis=None):
+            rows.append({"basket_id": str(r.basket_id), "decision_utc": decision.isoformat(),
+                         "actual": r.basket_outcome, "prediction": "SKIP", "reason": "feature_warmup_or_missing"})
+            continue
+        score = float(model.predict_proba(x)[:, 1][0])
+        if score >= a.blue_threshold:
+            pred = "BLUE"
+        elif score <= 1.0 - a.red_threshold:
+            pred = "RED"
+        else:
+            pred = "SKIP"
+        rows.append({"basket_id": str(r.basket_id), "decision_utc": decision.isoformat(),
+                     "feature_bar_utc": candle["dt"].isoformat(), "direction": direction,
+                     "blue_score": score, "actual": str(r.basket_outcome).replace("MASTER_", ""),
+                     "prediction": pred, "reason": ""})
+
+    out = pd.DataFrame(rows)
+    out.to_csv(a.out, index=False)
+    valid = out[out["prediction"].isin(["BLUE", "RED"])].copy()
+    valid["correct"] = valid["prediction"] == valid["actual"]
+    print(f"Saved: {Path(a.out).resolve()}")
+    print(f"Total baskets: {len(out)}")
+    print(f"Predicted: {len(valid)} | SKIP: {len(out)-len(valid)}")
+    if len(valid):
+        print(f"Accuracy on issued predictions: {valid['correct'].mean():.1%} ({int(valid['correct'].sum())}/{len(valid)})")
+        print(f"BLUE precision: {(valid.loc[valid.prediction=='BLUE','actual']=='BLUE').mean() if (valid.prediction=='BLUE').any() else float('nan'):.1%}")
+        print(f"RED precision: {(valid.loc[valid.prediction=='RED','actual']=='RED').mean() if (valid.prediction=='RED').any() else float('nan'):.1%}")
+        print("Confusion matrix [actual BLUE, RED] x [predicted BLUE, RED]:")
+        print(confusion_matrix(valid["actual"], valid["prediction"], labels=["BLUE","RED"]))
+        print(classification_report(valid["actual"], valid["prediction"], labels=["BLUE","RED"], zero_division=0))
+    print("SKIP reasons:")
+    print(out.loc[out.prediction=="SKIP","reason"].value_counts().to_string())
+
+if __name__ == "__main__":
+    main()
