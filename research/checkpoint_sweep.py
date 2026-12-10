@@ -15,6 +15,12 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 import json
+import sys
+
+# This script lives in <project>\\research. Prefer the project-root predictor
+# over the older research/goldhunter_predictor.py module.
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT))
 
 import numpy as np
 import pandas as pd
